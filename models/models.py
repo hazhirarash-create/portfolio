@@ -40,13 +40,44 @@ class Project(BaseORMModel):
                           )
 
 class Image(Base):
-
     __tablename__ = "images"
 
-    id = Column(Integer, primary_key= True)
-    url = Column(String, nullable= False)
-    project_id = Column(Integer,ForeignKey("projects.id"))
-    project = relationship("Project",back_populates="images")
+    id = Column(
+        Integer,
+        primary_key=True,
+    )
+
+    url = Column(
+        String,
+        nullable=False,
+    )
+
+    project_id = Column(
+        Integer,
+        ForeignKey("projects.id"),
+        nullable=True,
+    )
+
+    storage_key = Column(
+        String,
+        unique=True,
+        nullable=True,
+    )
+
+    content_type = Column(
+        String,
+        nullable=True,
+    )
+
+    size_bytes = Column(
+        Integer,
+        nullable=True,
+    )
+
+    project = relationship(
+        "Project",
+        back_populates="images",
+    )
 
 class RefreshTokenStatus(str, Enum):
     ACTIVE = "active"

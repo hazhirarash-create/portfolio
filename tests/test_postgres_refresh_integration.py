@@ -59,9 +59,9 @@ def pg_test_data():
                 )
             ).scalar_one()
 
-            if revision != "627a31e10de3":
+            if revision != "e7fd57ae8edd":
                 raise RuntimeError(
-                    f"Unexpected revision: {revision}"
+                    f"Unexpected revision: {revision}; expected e7fd57ae8edd"
                 )
 
         unique_id = uuid.uuid4().hex

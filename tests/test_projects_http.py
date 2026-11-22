@@ -3,9 +3,11 @@ from security.jwt_handler import create_access_token
 from datetime import datetime, timezone
 import pytest
 
+@pytest.mark.parametrize("image_has_metadata", [False, True])
 def test_get_projects_http_returns_published_projects_with_images(
-        db_session,
-        http_client
+    db_session,
+    http_client,
+    image_has_metadata,
 ):
 
     published_project = Project(
@@ -17,12 +19,14 @@ def test_get_projects_http_returns_published_projects_with_images(
     db_session.add(published_project)
     db_session.flush()
 
-    db_session.add(
-        Image(
-            url = "/images/portfolio.png",
-            project_id = published_project.id
-        )
+    image = Image(
+        url="/images/portfolio.png",
+        project_id=published_project.id,
+        storage_key="projects/portfolio.png" if image_has_metadata else None,
+        content_type="image/png" if image_has_metadata else None,
+        size_bytes=1024 if image_has_metadata else None,
     )
+    db_session.add(image)
 
     db_session.add(
         Project(
@@ -57,8 +61,14 @@ def test_get_projects_http_returns_published_projects_with_images(
     assert project_data["title"] == "FastAPI Portfolio"
     assert project_data["is_published"] is True
 
-    assert len(project_data["images"]) == 1
-    assert project_data["images"][0]["url"] == "/images/portfolio.png"
+    assert project_data["images"] == [
+        {
+            "id": image.id,
+            "url": "/images/portfolio.png",
+            "content_type": "image/png" if image_has_metadata else None,
+            "size_bytes": 1024 if image_has_metadata else None,
+        }
+    ]
 
 def test_get_projects_rejects_invalid_limit(http_client):
 
@@ -221,9 +231,11 @@ def test_get_nonexistent_project_returns_404(
     assert isinstance(data["detail"], str)
     assert data["detail"]
 
+@pytest.mark.parametrize("image_has_metadata", [False, True])
 def test_get_existing_project_by_id_returns_project_with_images(
     db_session,
     http_client,
+    image_has_metadata,
 ):
     project = Project(
         title="FastAPI Portfolio Detail",
@@ -237,12 +249,14 @@ def test_get_existing_project_by_id_returns_project_with_images(
 
     project_id = project.id
 
-    db_session.add(
-        Image(
-            url="/images/detail.png",
-            project_id=project_id,
-        )
+    image = Image(
+        url="/images/detail.png",
+        project_id=project_id,
+        storage_key="projects/detail.png" if image_has_metadata else None,
+        content_type="image/png" if image_has_metadata else None,
+        size_bytes=2048 if image_has_metadata else None,
     )
+    db_session.add(image)
 
     db_session.commit()
 
@@ -262,8 +276,14 @@ def test_get_existing_project_by_id_returns_project_with_images(
     )
     assert data["is_published"] is True
 
-    assert len(data["images"]) == 1
-    assert data["images"][0]["url"] == "/images/detail.png"
+    assert data["images"] == [
+        {
+            "id": image.id,
+            "url": "/images/detail.png",
+            "content_type": "image/png" if image_has_metadata else None,
+            "size_bytes": 2048 if image_has_metadata else None,
+        }
+    ]
 
     assert "created_at" in data
     assert "updated_at" in data

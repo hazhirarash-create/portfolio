@@ -7,6 +7,26 @@ from core.config import (ACCESS_TOKEN_EXPIRE_MINUTES,
                          REFRESH_TOKEN_EXPIRE_DAYS)
 import uuid
 
+def validate_user_id(subject: object) -> int:
+
+    if not isinstance(subject, str):
+        raise InvalidTokenError()
+
+    if not subject:
+        raise InvalidTokenError()
+
+    if not subject.isascii() or not subject.isdecimal():
+        raise InvalidTokenError()
+
+    if subject.startswith("0"):
+        raise InvalidTokenError()
+
+    user_id = int(subject)
+
+    if user_id <= 0:
+        raise InvalidTokenError()
+
+    return user_id
 
 def create_access_token(user_id: int) -> str:
 
@@ -54,7 +74,7 @@ def decode_access_token(token : str) -> int:
         if token_type != "access":
             raise InvalidTokenError()
 
-        user_id = int(subject)
+        user_id = validate_user_id(subject)
 
         return user_id
     
@@ -126,7 +146,7 @@ def decode_refresh_token(token:str) -> dict:
         if not isinstance(family_id, str) or not family_id:
             raise InvalidTokenError()
 
-        user_id = int(subject)
+        user_id = validate_user_id(subject)
 
         return {
             "user_id": user_id,

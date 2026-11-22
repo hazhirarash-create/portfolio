@@ -17,3 +17,20 @@ REDIS_CONNECT_TIMEOUT = float(os.getenv("REDIS_CONNECT_TIMEOUT", "1"))
 REDIS_SOCKET_TIMEOUT = float(os.getenv("REDIS_SOCKET_TIMEOUT", "1"))
 
 REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
+
+
+# S3-compatible Object Storage (Garage)
+S3_ENDPOINT_URL = os.getenv(
+    "S3_ENDPOINT_URL",
+    "http://127.0.0.1:3900",
+)
+
+S3_REGION = os.getenv(
+    "S3_REGION",
+    "garage",
+)
+
+S3_BUCKET_NAME = os.getenv(
+    "S3_BUCKET_NAME",
+    "portfolio-images",
+)
