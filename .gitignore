@@ -16,6 +16,7 @@ __pycache__/
 *.db-shm
 *.sqlite
 *.sqlite3
+backups
 
 # Local Alembic test configurations
 alembic_test.ini
@@ -26,3 +27,4 @@ alembic_stamp_test.ini
 
 # Pytest
 .pytest_cache/
+/infra/garage/garage.toml

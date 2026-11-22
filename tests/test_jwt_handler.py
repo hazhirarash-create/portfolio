@@ -10,6 +10,7 @@ from security.jwt_handler import (
     decode_refresh_token
 )
 from datetime import datetime, timedelta, timezone
+import secrets
 
 
 def test_decode_access_token_successful():
@@ -297,6 +298,128 @@ def test_expired_refresh_token_is_rejected():
         SECRET_KEY,
         algorithm= ALGORITHM
         )
+
+    with pytest.raises(InvalidTokenError):
+        decode_refresh_token(token)
+
+@pytest.mark.parametrize(
+    "invalid_token",
+    [
+        "",
+        "not-a-jwt",
+        "abc.def.ghi",
+    ],
+)
+def test_malformed_access_token_is_rejected(
+    invalid_token,
+):
+    with pytest.raises(InvalidTokenError):
+        decode_access_token(invalid_token)
+
+
+@pytest.mark.parametrize(
+    "invalid_token",
+    [
+        "",
+        "not-a-jwt",
+        "abc.def.ghi",
+    ],
+)
+def test_malformed_refresh_token_is_rejected(
+    invalid_token,
+):
+    with pytest.raises(InvalidTokenError):
+        decode_refresh_token(invalid_token)
+
+
+def test_access_token_with_wrong_signature_is_rejected():
+    token = jwt.encode(
+        {
+            "sub": "1",
+            "type": "access",
+            "exp": datetime.now(timezone.utc)
+            + timedelta(minutes=5),
+        },
+        secrets.token_bytes(32),
+        algorithm=ALGORITHM,
+    )
+
+    with pytest.raises(InvalidTokenError):
+        decode_access_token(token)
+
+
+def test_refresh_token_with_wrong_signature_is_rejected():
+    token = jwt.encode(
+        {
+            "sub": "1",
+            "type": "refresh",
+            "jti": "jti-1",
+            "family_id": "family-1",
+            "exp": datetime.now(timezone.utc)
+            + timedelta(minutes=5),
+        },
+        secrets.token_bytes(32),
+        algorithm=ALGORITHM,
+    )
+
+    with pytest.raises(InvalidTokenError):
+        decode_refresh_token(token)
+
+@pytest.mark.parametrize(
+    "invalid_sub",
+    [
+        "0",
+        "-1",
+        " 1 ",
+        "+1",
+        "001",
+        "1.5",
+    ],
+)
+def test_access_token_rejects_invalid_user_id(
+    invalid_sub,
+):
+    token = jwt.encode(
+        {
+            "sub": invalid_sub,
+            "type": "access",
+            "exp": datetime.now(timezone.utc)
+            + timedelta(minutes=5),
+        },
+        SECRET_KEY,
+        algorithm=ALGORITHM,
+    )
+
+    with pytest.raises(InvalidTokenError):
+        decode_access_token(token)
+
+
+@pytest.mark.parametrize(
+    "invalid_sub",
+    [
+        "0",
+        "-1",
+        " 1 ",
+        "+1",
+        "001",
+        "1.5",
+    ],
+)
+def test_refresh_token_rejects_invalid_user_id(
+    invalid_sub,
+):
+    token = jwt.encode(
+        {
+            "sub": invalid_sub,
+            "type": "refresh",
+            "jti": "test-jti",
+            "family_id": "test-family",
+            "exp": datetime.now(timezone.utc)
+            + timedelta(minutes=5),
+        },
+        SECRET_KEY,
+        algorithm=ALGORITHM,
+    )
 
     with pytest.raises(InvalidTokenError):
         decode_refresh_token(token)

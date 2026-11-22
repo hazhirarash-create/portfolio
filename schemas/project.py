@@ -53,9 +53,13 @@ class ProjectValidationMixin:
 
         return str(url)
 
+class ImageCreate(BaseModel):
+    url: HttpUrl
 class ImageResponse(BaseModel):
     id: int
     url: str
+    content_type: str | None = None
+    size_bytes: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

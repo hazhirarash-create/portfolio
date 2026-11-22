@@ -288,13 +288,15 @@ The main areas of attention are:
 
 **Production Readiness and Remaining Feature Completion**
 
-### Soft Delete Status
+### Soft Delete Status — Verified November 20, 2026
 
-- A historical Alembic migration was created to add `deleted_at` columns to the `users` and `projects` tables.
+- A historical Alembic migration (`40b016ca58ef`) introduced `deleted_at` columns for the `users` and `projects` tables.
 - The current SQLAlchemy models do not define `deleted_at` fields.
-- The current project deletion service uses `db.delete()`, indicating hard-delete behavior.
-- Soft Delete is not currently implemented as an application-level feature.
-- The database schema and Alembic migration history should be reviewed before deciding whether to implement Soft Delete or remove obsolete schema elements.
+- The current SQLite database does not contain `deleted_at` columns in either table, as verified using SQLAlchemy Inspector.
+- The current project deletion service uses `db.delete()`, implementing hard-delete behavior.
+- The SQLite database is at Alembic revision `627a31e10de3 (head)`.
+- Soft Delete is not currently implemented.
+- Soft Delete may be reconsidered as a future feature if project requirements justify it.
 
 Continue by auditing backend configuration and security, completing missing portfolio functionality, preparing Docker-based infrastructure, implementing frontend integration, and validating the application for deployment.
 
