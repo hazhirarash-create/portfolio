@@ -1,5 +1,9 @@
-from fastapi import APIRouter, Depends, Query, status
+from contextlib import closing
+
+from botocore.exceptions import BotoCoreError, ClientError
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from schemas.project import (
+    ImageResponse,
     ProjectCreate,
     ProjectUpdate,
     ProjectResponse,
@@ -8,9 +12,10 @@ from schemas.project import (
 from sqlalchemy.orm import Session
 from database import get_db
 from models.models import Project, User
-from services import project_service
+from services import image_service, project_service
 
 from dependencies.auth import get_current_admin_user
+from storage.s3 import create_s3_client
 
 
 router = APIRouter(
@@ -88,4 +93,43 @@ def delete_project(project_id: int,
     return {
     "message": "project deleted successfully"
 }
-    
+
+@router.post(
+    "/{project_id}/images",
+    response_model=ImageResponse,
+    status_code=status.HTTP_201_CREATED,
+    )
+def upload_project_image(
+    project_id: int,
+    file: UploadFile,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(get_current_admin_user)
+):
+    limit = image_service.MAX_IMAGE_SIZE_BYTES
+    data = file.file.read(limit + 1)
+
+    if len(data) > limit:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Image file exceeds the 5 MiB size limit",
+        )
+
+    try:
+        with closing(create_s3_client()) as client:
+            return image_service.create_project_image(
+                project_id=project_id,
+                data=data,
+                db=db,
+                client=client,
+            )
+    except image_service.ImageValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except (BotoCoreError, ClientError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Image storage is unavailable",
+        ) from exc
+
