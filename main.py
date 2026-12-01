@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from exception_handlers import (
     email_already_exists_handler,
+    image_not_found_handler,
     project_not_found_handler,
     username_already_exists_handler,
     user_already_exists_handler,
@@ -13,7 +14,9 @@ from exception_handlers import (
     refresh_token_reuse_handler
     
 )
-from exceptions.project_exceptions import ProjectNotFoundError
+from exceptions.project_exceptions import (ProjectNotFoundError,
+                                           ImageNotFoundError
+                                           )
 from exceptions.user_exceptions import (
     EmailAlreadyExistsError,
     UsernameAlreadyExistsError,
@@ -87,4 +90,9 @@ app.add_exception_handler(
 app.add_exception_handler(
     RefreshTokenReuseDetectedError,
     refresh_token_reuse_handler
+)
+
+app.add_exception_handler(
+    ImageNotFoundError,
+    image_not_found_handler
 )

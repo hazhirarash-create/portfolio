@@ -20,6 +20,9 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from threading import Event
 
+from pathlib import Path
+from alembic.script import ScriptDirectory
+
 @pytest.fixture
 def pg_test_data():
 
@@ -59,9 +62,14 @@ def pg_test_data():
                 )
             ).scalar_one()
 
-            if revision != "e7fd57ae8edd":
+            migration_dir = Path(__file__).resolve().parents[1] / "alembic"
+            expected_revision = ScriptDirectory(
+                str(migration_dir)
+            ).get_current_head()
+
+            if revision != expected_revision:
                 raise RuntimeError(
-                    f"Unexpected revision: {revision}; expected e7fd57ae8edd"
+                    f"Unexpected revision: {revision}; expected {expected_revision}"
                 )
 
         unique_id = uuid.uuid4().hex

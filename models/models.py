@@ -6,7 +6,8 @@ from sqlalchemy import (Column,
                         Text,
                         DateTime,
                         Boolean,
-                        Enum as SQLEnum
+                        Enum as SQLEnum,
+                        func
                         )
 from sqlalchemy.orm import relationship
 from models.base_model import BaseORMModel
@@ -141,3 +142,14 @@ class RefreshToken(BaseORMModel):
     user = relationship("User",
                         back_populates="refresh_tokens"
                         )
+
+class PendingImageDeletion(Base):
+    __tablename__ = "pending_image_deletions"
+
+    bucket = Column(String, primary_key=True)
+    storage_key = Column(String, primary_key=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
