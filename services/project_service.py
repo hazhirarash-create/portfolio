@@ -2,6 +2,10 @@ from sqlalchemy.orm import Session, selectinload
 from models.models import Project
 from schemas.project import ProjectCreate, ProjectUpdate
 from exceptions.project_exceptions import ProjectNotFoundError
+from sqlalchemy import delete
+
+from core.config import S3_BUCKET_NAME
+from models.models import Image, PendingImageDeletion
 
 
 def get_project_by_id(project_id:int, db:Session):
@@ -75,17 +79,40 @@ def update_project(project_id: int, project:ProjectUpdate, db: Session):
     return existing_project
 
 
-def delete_project(project_id: int,
-                   db: Session
-                   ):
-    existing_project = get_project_by_id_for_admin(
-        project_id=project_id,
-        db=db
-    )
+def delete_project(project_id: int, db: Session) -> Project:
     try:
-        db.delete(existing_project)
+        existing_project = db.get(
+            Project,
+            project_id,
+            with_for_update=True,
+            )
+        
+        if existing_project is None:
+            raise ProjectNotFoundError(project_id)
+
+        storage_keys = db.scalars(
+            delete(Image)
+            .where(Image.project_id == project_id)
+            .returning(Image.storage_key)
+        ).all()
+
+        deleted_project_id = db.scalar(
+            delete(Project)
+            .where(Project.id == project_id)
+            .returning(Project.id)
+        )
+        if deleted_project_id is None:
+            raise ProjectNotFoundError(project_id)
+
+        db.add_all(
+            PendingImageDeletion(bucket=S3_BUCKET_NAME, storage_key=key)
+            for key in storage_keys
+            if key is not None
+        )
         db.commit()
+
     except Exception:
         db.rollback()
         raise
+
     return existing_project

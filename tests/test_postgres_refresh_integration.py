@@ -22,6 +22,18 @@ from threading import Event
 
 from pathlib import Path
 from alembic.script import ScriptDirectory
+from io import BytesIO
+from queue import Queue
+from time import monotonic, sleep
+from unittest.mock import Mock, patch
+
+from PIL import Image as PillowImage
+from sqlalchemy.exc import IntegrityError
+
+from core.config import S3_BUCKET_NAME
+from models.models import Image, Project
+from services.image_service import create_project_image
+from services.project_service import delete_project
 
 @pytest.fixture
 def pg_test_data():
@@ -1553,3 +1565,108 @@ def test_postgres_rotation_locks_before_reuse(
             record.status != RefreshTokenStatus.ACTIVE
             for record in family_records
         )
+
+def test_postgres_project_delete_blocks_image_insert_and_cleans_upload(
+    pg_test_data,
+):
+    engine = pg_test_data["engine"]
+
+    with Session(engine) as setup_db:
+        project = Project(
+            title="Concurrent project deletion",
+            github_url="https://github.com/example/concurrent-delete",
+            is_published=False,
+        )
+        setup_db.add(project)
+        setup_db.flush()
+        project_id = project.id
+        setup_db.commit()
+
+    with BytesIO() as output:
+        with PillowImage.new("RGB", (2, 2)) as image:
+            image.save(output, format="PNG")
+        png_data = output.getvalue()
+
+    client = Mock()
+    start_upload = Event()
+    upload_pid = Queue()
+
+    def upload_image():
+        assert start_upload.wait(timeout=5)
+
+        with Session(engine) as upload_db:
+            upload_db.execute(text("SET LOCAL statement_timeout = '12s'"))
+            upload_pid.put(upload_db.scalar(text("SELECT pg_backend_pid()")))
+
+            create_project_image(
+                project_id=project_id,
+                data=png_data,
+                db=upload_db,
+                client=client,
+            )
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            upload_future = executor.submit(upload_image)
+
+            with Session(engine) as deleting_db:
+                deleting_pid = deleting_db.scalar(
+                    text("SELECT pg_backend_pid()")
+                )
+                original_get = deleting_db.get
+
+                def get_and_wait_for_upload(model, identity, **kwargs):
+                    row = original_get(model, identity, **kwargs)
+                    start_upload.set()
+                    waiting_pid = upload_pid.get(timeout=5)
+                    deadline = monotonic() + 5
+
+                    while monotonic() < deadline:
+                        blockers = deleting_db.scalar(
+                            text("SELECT pg_blocking_pids(:pid)"),
+                            {"pid": waiting_pid},
+                        )
+                        if deleting_pid in blockers:
+                            return row
+
+                        sleep(0.025)
+
+                    pytest.fail(
+                        "Upload did not wait for the project deletion lock"
+                    )
+
+                with patch.object(
+                    deleting_db, "get", side_effect=get_and_wait_for_upload
+                ):
+                    delete_project(project_id=project_id, db=deleting_db)
+
+            with pytest.raises(IntegrityError) as exc_info:
+                upload_future.result(timeout=15)
+
+        assert exc_info.value.orig.sqlstate == "23503"
+        client.put_object.assert_called_once()
+
+        uploaded_key = client.put_object.call_args.kwargs["Key"]
+        client.delete_object.assert_called_once_with(
+            Bucket=S3_BUCKET_NAME,
+            Key=uploaded_key,
+        )
+
+        with Session(engine) as check_db:
+            assert check_db.get(Project, project_id) is None
+            assert (
+                check_db.query(Image)
+                .filter_by(project_id=project_id)
+                .count()
+                == 0
+            )
+
+    finally:
+        with Session(engine) as cleanup_db:
+            cleanup_db.execute(
+                delete(Image).where(Image.project_id == project_id)
+            )
+            cleanup_db.execute(
+                delete(Project).where(Project.id == project_id)
+            )
+            cleanup_db.commit()

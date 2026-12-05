@@ -2,6 +2,10 @@ from models.models import Project, Image
 from security.jwt_handler import create_access_token
 from datetime import datetime, timezone
 import pytest
+from sqlalchemy.orm import Session
+
+from core.config import S3_BUCKET_NAME
+from models.models import PendingImageDeletion
 
 @pytest.mark.parametrize("image_has_metadata", [False, True])
 def test_get_projects_http_returns_published_projects_with_images(
@@ -1240,3 +1244,65 @@ def test_get_projects_uses_id_as_tiebreaker_for_same_created_at(
     assert len(actual_ids) == 5
     assert len(set(actual_ids)) == 5
 
+def test_delete_draft_project_as_admin_removes_images_and_queues_files(
+    db_session, http_client, test_user,
+):
+    project = Project(
+        title="Draft Project with Images",
+        description="Project to delete with images",
+        github_url="https://github.com/example/delete",
+        is_published=False,
+    )
+
+    other_project = Project(
+        title="Other Project",
+        description="Another project",
+        github_url="https://github.com/example/other",
+        is_published=True,
+    )
+
+    test_user.is_admin = True
+    db_session.add_all([project, other_project])
+    db_session.flush()
+
+    project_id, other_id = project.id, other_project.id
+    first_key = f"projects/{project_id}/first"
+    second_key = f"projects/{project_id}/second"
+    other_key = f"projects/{other_id}/keep"
+
+    db_session.add_all(
+        [
+            Image(project_id=project_id, url="/images/first", storage_key=first_key),
+            Image(project_id=project_id, url="/images/second", storage_key=second_key),
+            Image(project_id=project_id, url="/images/legacy"),
+            Image(project_id=other_id, url="/images/keep", storage_key=other_key),
+        ]
+    )
+    db_session.commit()
+    token = create_access_token(user_id=test_user.id)
+
+    response = http_client.delete(
+        f"/projects/{project_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"message": "project deleted successfully"}
+
+    with Session(bind=db_session.get_bind()) as check_db:
+        assert check_db.get(Project, project_id) is None
+        assert check_db.query(Image).filter_by(project_id=project_id).count() == 0
+
+        assert check_db.get(Project, other_id) is not None
+        other_image = check_db.query(Image).filter_by(project_id=other_id).one()
+        assert other_image.storage_key == other_key
+
+        jobs = {
+            (job.bucket, job.storage_key)
+            for job in check_db.query(PendingImageDeletion).all()
+        }
+
+        assert jobs == {
+            (S3_BUCKET_NAME, first_key),
+            (S3_BUCKET_NAME, second_key),
+        }
