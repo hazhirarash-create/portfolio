@@ -4,7 +4,7 @@ A backend for a developer portfolio. Visitors can browse published projects and 
 
 ## Current status
 
-The core API and the project image lifecycle are implemented. The upload, deletion, and cleanup paths have been exercised against a local Garage instance. PostgreSQL integration tests cover refresh-token transactions and a concurrent project deletion and image upload. The frontend and production deployment are upcoming milestones.
+The core API and the project image lifecycle are implemented. The upload, deletion, and cleanup paths have been exercised against a local Garage instance. PostgreSQL integration tests cover refresh-token transactions and both lock orderings between project deletion and image upload. The frontend and production deployment are upcoming milestones.
 
 ## Features
 
@@ -40,6 +40,7 @@ includes them and adds the dependencies needed to run the tests.
 On first setup, copy `.env.example` to `.env` if you do not already have one.
 The example contains local defaults. Generate a signing secret before starting
 the API.
+
 | Setting | Purpose and local default |
 | --- | --- |
 | `SECRET_KEY` | Required JWT signing secret. |
@@ -59,7 +60,13 @@ python -m alembic upgrade head
 python -m uvicorn main:app --reload
 ```
 
-Open [Swagger UI](http://127.0.0.1:8000/docs) to explore the API. The generated signing secret lasts for that shell session. Use a stable secret for an environment where issued tokens need to remain valid across restarts. curl -i http://127.0.0.1:8000/projects
+With Uvicorn running, make a request from a second terminal.
+
+```bash
+curl -i http://127.0.0.1:8000/projects
+```
+
+A fresh database returns `200 OK` with an empty project list. Open [Swagger UI](http://127.0.0.1:8000/docs) to explore the API. The generated signing secret lasts for that shell session. Use a stable secret for an environment where issued tokens need to remain valid across restarts.
 
 For PostgreSQL development, provision a database and a role with schema access, then export its `postgresql+psycopg://...` connection URL as `DATABASE_URL` before running the migration and API commands. `python -m alembic current` shows the connected database revision. `python -m alembic heads` shows the latest revision in the repo, currently **`4f0d8b2c6a91`**.
 
@@ -128,10 +135,16 @@ python -m pytest -q \
 ```bash
 DATABASE_URL="$PG_TEST_DATABASE_URL" python -m alembic upgrade head
 DATABASE_URL="$PG_TEST_DATABASE_URL" python -m alembic current
+DATABASE_URL="$PG_TEST_DATABASE_URL" python -m alembic check
 python -m pytest -q tests/test_postgres_refresh_integration.py
 ```
 
-The test module covers refresh rotation, reuse, logout, rollback, and concurrency. The project deletion test verifies the ordering where deletion locks the project first and a concurrent image insert waits, fails its foreign-key check, and triggers storage compensation.
+The tests cover refresh rotation, reuse detection, logout, rollback, and concurrent transactions. The image cases cover both project-deletion orderings.
+
+- When deletion locks the project first, the image insert waits, fails its foreign-key check, and triggers removal of the uploaded object.
+- When the image insert commits first, deletion includes the committed image in the cleanup queue.
+
+These two cases use real PostgreSQL locks and a mocked storage client.
 
 **Redis.** Start a local Redis instance and point `REDIS_HOST` and `REDIS_PORT` to it. The suite includes live sliding-window checks and mocked failure handling.
 
@@ -148,21 +161,31 @@ GARAGE_TEST_BUCKET=portfolio-images-test AWS_EC2_METADATA_DISABLED=true \
 
 Without `GARAGE_TEST_BUCKET`, the live Garage cases are skipped. A complete `python -m pytest -q` run requires the dedicated PostgreSQL database and a reachable Redis service. The Garage cases are included when opted in.
 
-### Verification checkpoint
+### Continuous integration
+
+The [Backend CI workflow](.github/workflows/ci.yml) runs for pull requests targeting `main` and pushes to `main`. Its `jobs` section lists the checks enabled on the branch you are viewing. Use the local commands above to run an integration suite on any branch containing its tests.
+
+| Job | What it verifies |
+| --- | --- |
+| `tests` | Installs the pinned dependencies, checks SQLite migrations, starts Redis, and runs the backend suite. |
+| `postgres-integration` | Starts PostgreSQL 16, creates `portfolio_test_db`, checks its migrations, and runs the PostgreSQL integration tests. |
+| `garage-integration` | Verifies the Garage 2.5.0 binary, starts a temporary single-node server, checks access to the test bucket, and runs both image cleanup scenarios. |
+
+### Local verification
 
 | Check | Result |
 | --- | --- |
-| Core project and image regression command above | **92 passed** in the current repository check |
-| Full suite collection | **205 collected**. Collection checks discovery only. |
-| Real Garage image and whole-project cleanup | **2 passed** on the local Garage setup during development |
-| PostgreSQL project-delete race | **2 passed** on an isolated PostgreSQL 16 database with the current migration. The test mocks Storage and uses real database locks. |
+| Fresh Python 3.12 environment | Dependency installation, SQLite migrations, and a real `GET /projects` request succeeded. |
+| Backend suite with live Redis | **183 passed** with the PostgreSQL and Garage modules run separately. |
+| PostgreSQL 16 integration | **20 passed** against a dedicated test database after applying all migrations. |
+| Garage 2.5.0 integration | **2 passed** for single-image and whole-project cleanup. |
 
 ## Next milestones
 
-1. Finish PostgreSQL concurrency coverage for the reverse ordering where an image insert commits before project deletion acquires its lock. Verify migrations and integration tests as part of the local setup.
-2. Confirm portfolio requirements for Skills and Links, and add the public frontend over the project and image API.
-3. Make local setup reproducible with a dependency manifest, example configuration, and CI. Review secret handling, trusted proxy configuration, CORS, Redis outage behavior, health checks, and logging.
-4. Package the FastAPI application and cleanup command with Docker after the local workflow is verified. Configure recurring cleanup, deployment infrastructure, HTTPS, and production smoke tests.
+1. Confirm the scope of Skills, Links, and the public frontend over the project and image API.
+2. Review application health checks, logging, secret handling, Redis outage behavior, and browser security. Set CORS and assess CSRF and XSS protections against the frontend's authentication and rendering choices.
+3. Containerize the API and cleanup command after verifying their local execution. Configure recurring cleanup.
+4. Configure Nginx as the reverse proxy, HTTPS, and trusted proxy settings. Evaluate load balancing when running multiple application instances and run production smoke tests.
 
 ## Code map
 
