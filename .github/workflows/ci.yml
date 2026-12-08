@@ -52,3 +52,43 @@ jobs:
           python -m pytest -q \
             --ignore=tests/test_postgres_refresh_integration.py \
             --ignore=tests/test_garage_image_integration.py
+
+  postgres-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SECRET_KEY: portfolio-ci-test-signing-key-not-for-production
+      PG_TEST_DATABASE_URL: "postgresql+psycopg://portfolio_ci:portfolio-ci-db-test-only@127.0.0.1:5432/portfolio_test_db"
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Start PostgreSQL and create the test database
+        run: |
+          sudo systemctl start postgresql.service
+          pg_isready -h 127.0.0.1 -p 5432
+          sudo -u postgres psql -d postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE portfolio_ci LOGIN PASSWORD 'portfolio-ci-db-test-only'"
+          sudo -u postgres createdb --owner=portfolio_ci portfolio_test_db
+
+      - name: Verify PostgreSQL migrations
+        run: |
+          export DATABASE_URL="$PG_TEST_DATABASE_URL"
+          python -m alembic upgrade head
+          python -m alembic current
+          python -m alembic check
+
+      - name: Run PostgreSQL integration tests
+        run: python -m pytest -q tests/test_postgres_refresh_integration.py
+        
