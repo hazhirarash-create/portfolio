@@ -1,303 +1,174 @@
-# FastAPI Portfolio — Development Checkpoint
+# FastAPI Portfolio
 
-**Last Updated:** November 20, 2026  
-**Repository:** `hazhirarash-create/portfolio`  
-**Local Environment:** Linux Mint, Python 3.12, Virtual Environment  
-**Latest Test Status:** 132 passed
+A backend for a developer portfolio. Visitors can browse published projects and their images. Administrators can manage projects and upload or delete images. The project demonstrates REST API design, authentication, relational data modeling, transaction handling, and integration with PostgreSQL, Redis, and S3-compatible storage.
 
----
+## Current status
 
-## Project Goal
+The core API and the project image lifecycle are implemented. The upload, deletion, and cleanup paths have been exercised against a local Garage instance. PostgreSQL integration tests cover refresh-token transactions and a concurrent project deletion and image upload. The frontend and production deployment are upcoming milestones.
 
-Build a professional portfolio website powered by FastAPI, featuring a database-backed REST API, secure authentication, project management, frontend integration, and reliable deployment infrastructure.
+## Features
 
-The project is also intended to demonstrate practical backend engineering skills, including:
+- **Projects** use published and draft states. Public lists have pagination and deterministic ordering by creation time and ID. The list loads related images with `selectinload`, and query-count tests cover the N+1 behavior.
+- **Authentication** includes registration, password hashing, a common-password policy, and a breached-password lookup. Login issues access and refresh JWTs. Refresh tokens rotate, and reuse revokes the active tokens in the same family. Logout revokes the session's refresh-token family.
+- **Authorization** separates public reads from administrative writes. Protected routes use Bearer authentication.
+- **Login rate limiting** uses a Redis sorted set and an atomic Lua script. The default is five attempts per IP per 60 seconds. Rejected requests return `429` with `Retry-After`. The current policy allows login to proceed when Redis reports an error.
+- **Project images** accept JPEG and PNG up to 5 MiB and 20 million pixels. Pillow validates the file contents. Garage stores the bytes, and the database records the project, storage key, content type, size, and response URL. Admins can add images to drafts. Public image reads require a published project.
+- **Image cleanup** uses a durable database queue. Deleting an image or its project removes the affected database records and enqueues the associated Garage keys in the same transaction. A CLI command processes the pending jobs and leaves failed jobs available for retry.
 
-- REST API design and maintainable architecture
-- Relational database management
-- Authentication and authorization
-- Transaction safety and concurrency handling
-- API security and rate limiting
-- Automated unit and integration testing
-- PostgreSQL and Redis integration
-- Production readiness and deployment
+SQLite is the default development database, with foreign keys enabled by the application. PostgreSQL is supported through Psycopg. Alembic manages the schema. Project and image records use hard deletion.
 
-## Current Progress
+## Local development
 
-### 1. Project Setup and Backend Architecture
+Run the Python application and cleanup command from a virtual environment. Garage already has a Compose service for local object storage. Packaging the API and cleanup command in Docker comes after the local workflow is reproducible.
 
-- Git initialized and connected to GitHub.
-- Python virtual environment configured.
-- FastAPI fundamentals learned.
-- Initial CRUD API completed.
-- Backend organized into routers, schemas, models, database, authentication, and security components.
-- FastAPI dependency injection used for database sessions and authorization.
-- Configuration managed using environment variables.
-- SQLAlchemy ORM integrated.
-- Alembic configured for database schema migrations.
-- Automated testing established with Pytest.
+### 1. Install the Python dependencies
 
-### 2. Database Integration and Management
-
-- SQLite integrated for initial development and testing.
-- PostgreSQL connectivity established through SQLAlchemy and Psycopg.
-- User and Project database models implemented.
-- Refresh-token persistence and lifecycle management implemented.
-- Project–Image model relationship implemented.
-- Image relationship configured with SQLAlchemy `back_populates`.
-- Related image deletion behavior configured through ORM cascading.
-- Alembic database migrations used for schema changes.
-- SQLite foreign key enforcement configured using a SQLAlchemy connection event.
-- Foreign key enforcement verified through automated tests.
-- Database fixtures configured to close sessions and dispose of engines.
-- Transaction commit and rollback behavior tested.
-- PostgreSQL-specific integration testing established.
-
-**Soft Delete status:** Previously explored through schema and migration work. Current end-to-end implementation and test coverage have not yet been confirmed. Recent project deletion code used `db.delete()`.
-
-### 3. JWT Authentication and Session Security
-
-- JWT access and refresh tokens implemented.
-- JWT token type and required claims validated.
-- Refresh token identifiers (`jti`) implemented.
-- Token family identifiers (`family_id`) implemented.
-- Refresh Token Rotation implemented.
-- Refresh Token Reuse Detection implemented.
-- Token family revocation implemented upon detected token reuse.
-- Refresh Token Rotation transaction handling implemented.
-- Rollback behavior tested for failed rotation scenarios.
-- Logout implemented with token family revocation.
-- Logout idempotency verified.
-- Token family isolation tested.
-- Inactive users prevented from refreshing sessions.
-- Authentication response status codes and headers tested.
-- `WWW-Authenticate: Bearer` behavior verified where applicable.
-- SQLite refresh concurrency behavior tested.
-- PostgreSQL refresh concurrency and transaction scenarios tested.
-
-### 4. User Security and Password Validation
-
-- Password hashing integrated into authentication.
-- Password policy and validation implemented.
-- Common-password rejection tested.
-- Registration input validation tested.
-- Duplicate username and email registration rejected and tested.
-- Unauthorized requests to protected endpoints rejected.
-- Administrative authorization implemented for protected project operations.
-- Authentication and authorization covered by unit and HTTP integration tests.
-
-### 5. Project CRUD and API Validation
-
-- Project creation, retrieval, updating, and deletion implemented.
-- Public project listing and project-detail endpoints implemented.
-- Admin-protected project management tested.
-- Unpublished projects excluded from public API responses.
-- Pagination implemented and tested.
-- Pagination metadata and page boundaries tested.
-- Invalid pagination inputs rejected.
-- Project ordering tested.
-- Deterministic sorting implemented using project IDs as tie-breakers when timestamps match.
-- Project title validation implemented.
-- Empty and whitespace-only titles rejected.
-- GitHub URL validation implemented using Pydantic.
-- Invalid GitHub domains and malformed repository URLs rejected.
-- Invalid null updates to required fields rejected.
-- Nullable fields supported when explicitly cleared through PATCH requests.
-- HTTP `422` validation responses tested.
-- Rejected requests tested to ensure unintended database modifications do not occur.
-
-### 6. SQLAlchemy Query Optimization
-
-- SQLAlchemy relationship-loading behavior examined.
-- N+1 query problem reproduced and tested.
-- Lazy-loading query behavior measured.
-- `selectinload` used to reduce unnecessary database queries.
-- Automated query-count tests added.
-- Project image loading behavior verified through HTTP and query tests.
-
-This covers the implemented project-image relationship and query behavior, not a complete image upload or media-management system.
-
-### 7. Redis Rate Limiting
-
-- Redis integrated for API request rate limiting.
-- Login rate limiting implemented.
-- Sliding-window rate limiting implemented using Redis Sorted Sets.
-- Atomic Lua script used to process rate-limit requests.
-- Redis `TIME` used for server-side timestamps.
-- Expired request timestamps removed automatically from the active window.
-- Maximum request limit configured to 5 requests per 60 seconds.
-- Unique request identifiers used for Sorted Set members.
-- HTTP `429 Too Many Requests` behavior tested.
-- `Retry-After` header behavior tested.
-- Redis connection and socket timeout settings configured.
-- Redis failure handling and warning logging tested.
-- Fail-open behavior implemented for Redis connection failures.
-- Test-specific Redis keys isolated with UUIDs.
-- Test cleanup implemented to remove Redis keys after execution.
-- Unit and Redis integration tests added for request acceptance, rejection, expiration, and failure handling.
-
-**Security review pending:** Determine whether fail-open is the appropriate behavior for production login rate limiting.
-
-### 8. Automated Testing
-
-- Pytest test suite established.
-- Reusable database fixtures implemented.
-- FastAPI HTTP integration testing implemented using TestClient.
-- Database session overrides used in tests.
-- Authentication unit tests implemented.
-- Refresh Token Rotation and reuse tests implemented.
-- Logout and token family isolation tested.
-- Transaction rollback scenarios tested.
-- SQLite and PostgreSQL concurrency scenarios tested.
-- Registration and password validation tested.
-- Admin permissions and unauthorized access tested.
-- Project CRUD and public visibility tested.
-- Pagination, sorting, and validation tested.
-- SQLAlchemy query-count tests implemented.
-- Redis Lua rate limiting and failure handling tested.
-- Regression testing used after backend changes.
-
-### 9. PostgreSQL Integration Milestone
-
-A dedicated PostgreSQL integration test module has been added:
-
-`tests/test_postgres_refresh_integration.py`
-
-The test suite covers PostgreSQL refresh-token workflows, including relevant transaction and concurrency scenarios.
-
-PostgreSQL tests use the `PG_TEST_DATABASE_URL` environment variable.
-
-**Latest verified execution:**
+Use Python 3.12 for local development.
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m pip check
+```
+
+`requirements.txt` lists the application dependencies. `requirements-dev.txt`
+includes them and adds the dependencies needed to run the tests.
+
+### 2. Configure the application
+
+On first setup, copy `.env.example` to `.env` if you do not already have one.
+The example contains local defaults. Generate a signing secret before starting
+the API.
+| Setting | Purpose and local default |
+| --- | --- |
+| `SECRET_KEY` | Required JWT signing secret. |
+| `ALGORITHM` | JWT signing algorithm. Defaults to `HS256`. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS` | Access and refresh token lifetimes. Default to 30 minutes and 7 days. |
+| `DATABASE_URL` | Application and Alembic database URL. Defaults to `sqlite:///portfolio.db`. Export it before starting the API, Alembic, or the CLI when using PostgreSQL. |
+| `REDIS_HOST`, `REDIS_PORT` | Login rate limiter endpoint. Default to `localhost:6379`. |
+| `REDIS_CONNECT_TIMEOUT`, `REDIS_SOCKET_TIMEOUT` | Redis timeouts in seconds. Both default to `1`. |
+| `S3_ENDPOINT_URL`, `S3_REGION`, `S3_BUCKET_NAME` | Garage endpoint, signing region, and application bucket. Default to `http://127.0.0.1:3900`, `garage`, and `portfolio-images`. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Garage access key pair read by Boto3. Export them in the shell that runs the API, CLI, or integration test. |
+
+For a local development session, generate a signing secret and apply migrations before starting the API.
+
+```bash
+export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+python -m alembic upgrade head
+python -m uvicorn main:app --reload
+```
+
+Open [Swagger UI](http://127.0.0.1:8000/docs) to explore the API. The generated signing secret lasts for that shell session. Use a stable secret for an environment where issued tokens need to remain valid across restarts. curl -i http://127.0.0.1:8000/projects
+
+For PostgreSQL development, provision a database and a role with schema access, then export its `postgresql+psycopg://...` connection URL as `DATABASE_URL` before running the migration and API commands. `python -m alembic current` shows the connected database revision. `python -m alembic heads` shows the latest revision in the repo, currently **`4f0d8b2c6a91`**.
+
+Regular account registration is available at `POST /users`. After creating a local account, an operator can grant it admin access in the same development database by setting its `users.is_admin` value to true. Use `POST /users/login` to obtain the Bearer token for the admin endpoints.
+
+### 3. Start Garage for image operations
+
+Create a local `infra/garage/garage.toml` using the [Garage configuration guide](https://garagehq.deuxfleurs.fr/documentation/quick-start/). The [Compose file](infra/garage/compose.yaml) mounts it as `/etc/garage.toml`, persists metadata at `/var/lib/garage/meta` and object data at `/var/lib/garage/data`, and publishes the S3 port at `127.0.0.1:3900`.
+
+```bash
+docker compose -f infra/garage/compose.yaml up -d garage
+docker compose -f infra/garage/compose.yaml ps garage
+```
+
+Provision the application bucket and grant a Garage key read and write access to it. For the real-storage integration tests, use a test bucket such as `portfolio-images-test` and grant the chosen key read and write access there as well. Export the access key ID and secret before starting Python. The [Garage CLI guide](https://garagehq.deuxfleurs.fr/documentation/quick-start/#manual-configuration) documents bucket and key provisioning. Local configuration and credentials should stay outside version control.
+
+## API overview
+
+| Method and path | Access | Behavior |
+| --- | --- | --- |
+| `POST /users` | Public | Register an account |
+| `POST /users/login` | Public | Sign in with form-encoded credentials |
+| `GET /users/me` | Authenticated | Read the current user |
+| `POST /users/refresh` | Refresh token | Rotate the refresh token and issue a new token pair |
+| `POST /users/logout` | Refresh token | Revoke the session's refresh-token family |
+| `GET /projects`, `GET /projects/{project_id}` | Public | Read published projects |
+| `POST /projects`, `PATCH /projects/{project_id}`, `DELETE /projects/{project_id}` | Admin | Manage project records |
+| `POST /projects/{project_id}/images` | Admin | Upload a multipart file in the `file` field |
+| `GET /projects/{project_id}/images/{image_token}` | Public | Read image bytes for a published project |
+| `DELETE /projects/{project_id}/images/by-id/{image_id}` | Admin | Delete an image record and queue cleanup, with an empty `204` response |
+
+The public image URL uses a UUID token. The administration endpoint uses the numeric image ID returned by the API, which also lets admins delete legacy image records that have no Garage storage key.
+
+### Image lifecycle
+
+1. **Upload.** The service validates the file, builds a unique object key, uploads the bytes, and records the image metadata. A database failure before commit triggers a compensating delete. If commit raises and the result is uncertain, the service logs the key and retains the file for investigation.
+2. **Read.** The service verifies the image belongs to the requested project and the project is published. The API then reads the object and returns the bytes with the image's content type.
+3. **Delete.** Single-image and whole-project deletion queue Garage objects in `pending_image_deletions`. The composite key `(bucket, storage_key)` records the exact object to remove after the database transaction has committed.
+
+Run cleanup against the same application database and Garage instance:
+
+```bash
+python -m scripts.cleanup_images --limit 100
+```
+
+The command processes one batch and reports `completed` and `failed`. It exits with `0` when the batch reports no failures and `1` when any storage job fails. Jobs are removed after the file is deleted or Garage reports the key is already absent. Failed jobs stay available for a later run. A scheduler for recurring cleanup is a deployment task.
+
+## Tests
+
+Tests use pytest and FastAPI's TestClient. The shared SQLite fixture uses a temporary database per test. Separate tests exercise Alembic migrations, PostgreSQL transactions, Redis, and real Garage storage.
+
+### Core project and image regression tests
+
+```bash
+python -m pytest -q \
+  tests/test_projects_http.py tests/test_project_service.py \
+  tests/test_project_images_http.py tests/test_image_service.py \
+  tests/test_image_migration.py tests/test_storage_s3.py \
+  tests/test_cleanup_images_cli.py
+```
+
+### PostgreSQL, Redis, and Garage integration
+
+**PostgreSQL.** Start PostgreSQL and set `PG_TEST_DATABASE_URL` to an existing, dedicated database named **`portfolio_test_db`**. Confirm that the URL points to the test database before migrating it. The fixture checks the database name and requires that it be at Alembic head.
+
+```bash
+DATABASE_URL="$PG_TEST_DATABASE_URL" python -m alembic upgrade head
+DATABASE_URL="$PG_TEST_DATABASE_URL" python -m alembic current
 python -m pytest -q tests/test_postgres_refresh_integration.py
 ```
 
-```text
-18 passed in 2.10s
-```
+The test module covers refresh rotation, reuse, logout, rollback, and concurrency. The project deletion test verifies the ordering where deletion locks the project first and a concurrent image insert waits, fails its foreign-key check, and triggers storage compensation.
 
-### 10. Full Regression Test Milestone
-
-**Date:** November 20, 2026
+**Redis.** Start a local Redis instance and point `REDIS_HOST` and `REDIS_PORT` to it. The suite includes live sliding-window checks and mocked failure handling.
 
 ```bash
-python -m pytest -q
+python -m pytest -q tests/test_rate_limit.py
 ```
 
-```text
-132 passed in 16.52s
+**Garage.** Run the opt-in test with Garage running and credentials authorized for the chosen test bucket. It checks both deleting a single image and deleting a project with two images. Each scenario uploads real files, checks the database queue, runs the CLI against the same temporary SQLite database, and verifies that the objects are gone.
+
+```bash
+GARAGE_TEST_BUCKET=portfolio-images-test AWS_EC2_METADATA_DISABLED=true \
+  python -m pytest -q -rs tests/test_garage_image_integration.py
 ```
 
-All 132 tests discovered during the latest full-suite execution passed.
+Without `GARAGE_TEST_BUCKET`, the live Garage cases are skipped. A complete `python -m pytest -q` run requires the dedicated PostgreSQL database and a reachable Redis service. The Garage cases are included when opted in.
 
-The previously verified 18 PostgreSQL integration tests are included in the overall test count when their required test database is configured.
+### Verification checkpoint
 
-The latest changes have been pushed to GitHub, as confirmed by the repository owner.
+| Check | Result |
+| --- | --- |
+| Core project and image regression command above | **92 passed** in the current repository check |
+| Full suite collection | **205 collected**. Collection checks discovery only. |
+| Real Garage image and whole-project cleanup | **2 passed** on the local Garage setup during development |
+| PostgreSQL project-delete race | **2 passed** on an isolated PostgreSQL 16 database with the current migration. The test mocks Storage and uses real database locks. |
 
----
+## Next milestones
 
-## Current Focus
+1. Finish PostgreSQL concurrency coverage for the reverse ordering where an image insert commits before project deletion acquires its lock. Verify migrations and integration tests as part of the local setup.
+2. Confirm portfolio requirements for Skills and Links, and add the public frontend over the project and image API.
+3. Make local setup reproducible with a dependency manifest, example configuration, and CI. Review secret handling, trusted proxy configuration, CORS, Redis outage behavior, health checks, and logging.
+4. Package the FastAPI application and cleanup command with Docker after the local workflow is verified. Configure recurring cleanup, deployment infrastructure, HTTPS, and production smoke tests.
 
-The immediate development focus is shifting from implementing and testing core backend functionality to reviewing production readiness.
+## Code map
 
-The main areas of attention are:
-
-- Security configuration review
-- Redis fail-open policy evaluation
-- JWT secret and environment variable management
-- CORS configuration
-- Trusted reverse proxy and forwarded IP handling
-- Docker and Docker Compose setup
-- Health and readiness checks
-- Application logging and monitoring
-- Deployment preparation
-
-## Remaining Development Work
-
-### Backend Features
-
-- Complete portfolio Skills functionality.
-- Complete portfolio Links functionality.
-- Complete Project Images management features.
-- Review existing image functionality and determine missing operations.
-- Verify whether Soft Delete should be implemented, completed, or excluded.
-- Review any remaining administrative API requirements.
-
-### Security and Reliability
-
-- Review production authentication configuration.
-- Verify JWT secret handling and secure environment configuration.
-- Reevaluate Redis fail-open versus fail-closed behavior.
-- Review trusted proxy handling and `X-Forwarded-For`.
-- Review CORS and application error handling.
-- Evaluate additional edge-case and concurrency test coverage.
-- Verify database migration behavior in a production-like environment.
-
-### Docker and Infrastructure
-
-- Prepare and validate the Dockerfile.
-- Prepare and validate Docker Compose.
-- Configure required application services.
-- Configure persistent database and Redis services as appropriate.
-- Add or verify health and readiness checks.
-- Review logging and monitoring.
-- Prepare deployment environment configuration.
-
-### Frontend
-
-- Begin frontend development.
-- Design and implement portfolio pages.
-- Connect frontend components to FastAPI endpoints.
-- Implement project, skills, links, and image presentation.
-- Integrate authentication where required.
-- Test frontend and backend interactions.
-
-### Deployment
-
-- Select and prepare a hosting environment.
-- Configure production environment variables and secrets.
-- Configure database connectivity and migrations.
-- Configure a reverse proxy and HTTPS.
-- Run production smoke tests.
-- Verify application security, reliability, and monitoring.
-
----
-
-## Current Project Status
-
-**Backend:** Core API, authentication, security workflows, and database operations implemented and extensively tested.
-
-**PostgreSQL:** Connectivity and dedicated integration tests verified.
-
-**Redis:** Login rate limiting implemented and tested.
-
-**Automated Tests:** 132 passed, 0 failed in the latest full test run.
-
-**Soft Delete:** Implementation status requires code verification.
-
-**Skills / Links / Full Image Management:** Not yet complete.
-
-**Docker / Docker Compose:** Not yet ready.
-
-**Frontend:** Not started.
-
-**Production Deployment:** Not completed.
-
-## Next Milestone
-
-**Production Readiness and Remaining Feature Completion**
-
-### Soft Delete Status — Verified November 20, 2026
-
-- A historical Alembic migration (`40b016ca58ef`) introduced `deleted_at` columns for the `users` and `projects` tables.
-- The current SQLAlchemy models do not define `deleted_at` fields.
-- The current SQLite database does not contain `deleted_at` columns in either table, as verified using SQLAlchemy Inspector.
-- The current project deletion service uses `db.delete()`, implementing hard-delete behavior.
-- The SQLite database is at Alembic revision `627a31e10de3 (head)`.
-- Soft Delete is not currently implemented.
-- Soft Delete may be reconsidered as a future feature if project requirements justify it.
-
-Continue by auditing backend configuration and security, completing missing portfolio functionality, preparing Docker-based infrastructure, implementing frontend integration, and validating the application for deployment.
-
-The latest successful regression suite serves as the current baseline for subsequent development.
+- [`routers/`](routers/) and [`dependencies/`](dependencies/) contain HTTP routes, sessions, and authorization.
+- [`services/`](services/) contains business rules and transaction boundaries.
+- [`models/`](models/), [`schemas/`](schemas/), and [`alembic/`](alembic/) contain database models, API schemas, and migrations.
+- [`security/`](security/) contains JWT, password, and Redis rate-limiting code.
+- [`storage/`](storage/), [`scripts/`](scripts/), and [`infra/garage/`](infra/garage/) contain the S3 adapter, cleanup command, and local Garage configuration.
+- [`tests/`](tests/) contains unit, HTTP, migration, and integration tests.
