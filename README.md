@@ -23,19 +23,23 @@ Run the Python application and cleanup command from a virtual environment. Garag
 
 ### 1. Install the Python dependencies
 
-The development environment uses Python 3.12. Dependencies are currently installed directly while a project dependency manifest is pending.
+Use Python 3.12 for local development.
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-
-python -m pip install fastapi uvicorn sqlalchemy alembic 'psycopg[binary]' \
-  redis boto3 Pillow python-dotenv PyJWT 'pwdlib[argon2]' \
-  email-validator python-multipart requests pytest httpx httpx2
+python -m pip install -r requirements-dev.txt
+python -m pip check
 ```
+
+`requirements.txt` lists the application dependencies. `requirements-dev.txt`
+includes them and adds the dependencies needed to run the tests.
 
 ### 2. Configure the application
 
+On first setup, copy `.env.example` to `.env` if you do not already have one.
+The example contains local defaults. Generate a signing secret before starting
+the API.
 | Setting | Purpose and local default |
 | --- | --- |
 | `SECRET_KEY` | Required JWT signing secret. |
@@ -55,7 +59,7 @@ python -m alembic upgrade head
 python -m uvicorn main:app --reload
 ```
 
-Open [Swagger UI](http://127.0.0.1:8000/docs) to explore the API. The generated signing secret lasts for that shell session. Use a stable secret for an environment where issued tokens need to remain valid across restarts.
+Open [Swagger UI](http://127.0.0.1:8000/docs) to explore the API. The generated signing secret lasts for that shell session. Use a stable secret for an environment where issued tokens need to remain valid across restarts. curl -i http://127.0.0.1:8000/projects
 
 For PostgreSQL development, provision a database and a role with schema access, then export its `postgresql+psycopg://...` connection URL as `DATABASE_URL` before running the migration and API commands. `python -m alembic current` shows the connected database revision. `python -m alembic heads` shows the latest revision in the repo, currently **`4f0d8b2c6a91`**.
 
@@ -149,9 +153,9 @@ Without `GARAGE_TEST_BUCKET`, the live Garage cases are skipped. A complete `pyt
 | Check | Result |
 | --- | --- |
 | Core project and image regression command above | **92 passed** in the current repository check |
-| Full suite collection | **204 collected**. Collection checks discovery only. |
+| Full suite collection | **205 collected**. Collection checks discovery only. |
 | Real Garage image and whole-project cleanup | **2 passed** on the local Garage setup during development |
-| PostgreSQL project-delete race | **1 passed** on an isolated PostgreSQL 16 database with the current migration. The test mocks Storage and uses real database locks. |
+| PostgreSQL project-delete race | **2 passed** on an isolated PostgreSQL 16 database with the current migration. The test mocks Storage and uses real database locks. |
 
 ## Next milestones
 
