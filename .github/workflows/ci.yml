@@ -91,4 +91,93 @@ jobs:
 
       - name: Run PostgreSQL integration tests
         run: python -m pytest -q tests/test_postgres_refresh_integration.py
-        
+
+  garage-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SECRET_KEY: portfolio-ci-test-signing-key-not-for-production
+      GARAGE_TEST_BUCKET: portfolio-images-test
+      S3_ENDPOINT_URL: http://127.0.0.1:3900
+      S3_REGION: garage
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_MAX_ATTEMPTS: "1"
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Download Garage 2.5.0
+        run: |
+          garage_binary="$RUNNER_TEMP/garage"
+          curl -fsSL --max-time 120 \
+            https://garagehq.deuxfleurs.fr/_releases/v2.5.0/x86_64-unknown-linux-musl/garage \
+            -o "$garage_binary"
+          printf '%s  %s\n' \
+            '2ff667286217cd73ebcb1c03af993822365000441dfe31a80cb64c5189a9dea8' \
+            "$garage_binary" | sha256sum -c -
+          chmod +x "$garage_binary"
+
+      - name: Start Garage and run integration tests
+        run: |
+          garage_dir="$(mktemp -d "$RUNNER_TEMP/garage-test.XXXXXX")"
+          export GARAGE_CONFIG_FILE="$garage_dir/garage.toml"
+          cat > "$GARAGE_CONFIG_FILE" <<EOF
+          metadata_dir = "$garage_dir/meta"
+          data_dir = "$garage_dir/data"
+          db_engine = "sqlite"
+          replication_factor = 1
+          rpc_bind_addr = "127.0.0.1:3901"
+          rpc_public_addr = "127.0.0.1:3901"
+          rpc_secret = "$(openssl rand -hex 32)"
+
+          [s3_api]
+          s3_region = "$S3_REGION"
+          api_bind_addr = "127.0.0.1:3900"
+          EOF
+
+          export GARAGE_DEFAULT_BUCKET="$GARAGE_TEST_BUCKET"
+          export GARAGE_DEFAULT_ACCESS_KEY="GK$(openssl rand -hex 12)"
+          export GARAGE_DEFAULT_SECRET_KEY="$(openssl rand -hex 32)"
+          export AWS_ACCESS_KEY_ID="$GARAGE_DEFAULT_ACCESS_KEY"
+          export AWS_SECRET_ACCESS_KEY="$GARAGE_DEFAULT_SECRET_KEY"
+
+          "$RUNNER_TEMP/garage" server --single-node --default-bucket \
+            > "$garage_dir/server.log" 2>&1 &
+          garage_pid=$!
+          trap 'kill "$garage_pid" 2>/dev/null || true' EXIT
+
+          python - <<'PY'
+          import os
+          import time
+          from contextlib import closing
+
+          from botocore.exceptions import ClientError, EndpointConnectionError
+
+          from storage.s3 import create_s3_client
+
+          with closing(create_s3_client()) as client:
+              for attempt in range(20):
+                  try:
+                      client.head_bucket(Bucket=os.environ["GARAGE_TEST_BUCKET"])
+                  except (ClientError, EndpointConnectionError):
+                      if attempt == 19:
+                          raise
+                      time.sleep(1)
+                  else:
+                      print("Garage test bucket is ready")
+                      break
+          PY
+
+          python -m pytest -q -rs tests/test_garage_image_integration.py  
+              
