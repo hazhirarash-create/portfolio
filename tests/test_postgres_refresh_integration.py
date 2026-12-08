@@ -3,7 +3,7 @@ import uuid
 
 import pytest
 
-from sqlalchemy import create_engine, text, delete
+from sqlalchemy import create_engine, text, delete, event
 from sqlalchemy.orm import Session
 
 from models.models import User, RefreshToken, RefreshTokenStatus
@@ -12,7 +12,7 @@ from security.jwt_handler import (
     decode_refresh_token,
 )
 
-from services import user_service
+from services import user_service, image_service, project_service
 from services.user_service import rotate_refresh_token, logout_refresh_session
 from exceptions.auth_exceptions import RefreshTokenReuseDetectedError
 from exceptions.auth_exceptions import InactiveUserError, InvalidTokenError
@@ -31,9 +31,10 @@ from PIL import Image as PillowImage
 from sqlalchemy.exc import IntegrityError
 
 from core.config import S3_BUCKET_NAME
-from models.models import Image, Project
+from models.models import Image, Project, PendingImageDeletion
 from services.image_service import create_project_image
 from services.project_service import delete_project
+
 
 @pytest.fixture
 def pg_test_data():
@@ -1663,6 +1664,122 @@ def test_postgres_project_delete_blocks_image_insert_and_cleans_upload(
 
     finally:
         with Session(engine) as cleanup_db:
+            cleanup_db.execute(
+                delete(Image).where(Image.project_id == project_id)
+            )
+            cleanup_db.execute(
+                delete(Project).where(Project.id == project_id)
+            )
+            cleanup_db.commit()
+
+def test_postgres_project_delete_queues_image_committed_while_waiting(
+    pg_test_data,
+):
+    engine = pg_test_data["engine"]
+
+    with Session(engine) as setup_db:
+        project = Project(
+            title="Concurrent project deletion",
+            github_url="https://github.com/example/repo",
+            is_published=False,
+        )
+        setup_db.add(project)
+        setup_db.flush()
+        project_id = project.id
+        setup_db.commit()
+
+    token = uuid.uuid4()
+    storage_key = f"projects/{project_id}/{token.hex}"
+
+    with BytesIO() as output:
+        with PillowImage.new("RGB", (2, 2)) as image:
+            image.save(output, format="PNG")
+        png_data = output.getvalue()
+
+    client = Mock()
+    start_delete = Event()
+    delete_pid = Queue()
+
+    def delete_in_other_session():
+        assert start_delete.wait(timeout=5)
+
+        with Session(engine) as deleting_db:
+            deleting_db.execute(text("SET LOCAL statement_timeout = '12s'"))
+            delete_pid.put(
+                deleting_db.scalar(text("SELECT pg_backend_pid()"))
+            )
+            delete_project(project_id=project_id, db=deleting_db)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            delete_future = executor.submit(delete_in_other_session)
+
+            with Session(engine) as upload_db:
+                upload_pid = upload_db.scalar(
+                    text("SELECT pg_backend_pid()")
+                )
+
+                def wait_for_delete_to_block(session):
+                    start_delete.set()
+                    waiting_pid = delete_pid.get(timeout=5)
+                    deadline = monotonic() + 5
+
+                    while monotonic() < deadline:
+                        blockers = session.scalar(
+                            text("SELECT pg_blocking_pids(:pid)"),
+                            {"pid": waiting_pid},
+                        )
+                        if upload_pid in blockers:
+                            return
+
+                        sleep(0.025)
+
+                    pytest.fail(
+                        "Project deletion did not wait for image insert"
+                    )
+
+                event.listen(
+                    upload_db,
+                    "before_commit",
+                    wait_for_delete_to_block,
+                    once=True,
+                )
+
+                with patch.object(image_service, "uuid4", return_value=token):
+                    create_project_image(
+                        project_id=project_id,
+                        data=png_data,
+                        db=upload_db,
+                        client=client,
+                    )
+
+            delete_future.result(timeout=15)
+
+        client.put_object.assert_called_once_with(
+            Bucket=S3_BUCKET_NAME,
+            Key=storage_key,
+            Body=png_data,
+            ContentType="image/png",
+        )
+        client.delete_object.assert_not_called()
+
+        with Session(engine) as check_db:
+            assert check_db.get(Project, project_id) is None
+            assert check_db.query(Image).filter_by(
+                project_id=project_id
+            ).count() == 0
+            assert check_db.get(
+                PendingImageDeletion, (S3_BUCKET_NAME, storage_key)
+            ) is not None
+
+    finally:
+        with Session(engine) as cleanup_db:
+            cleanup_db.execute(
+                delete(PendingImageDeletion).where(
+                    PendingImageDeletion.bucket == S3_BUCKET_NAME,
+                    PendingImageDeletion.storage_key == storage_key,
+                )
+            )
             cleanup_db.execute(
                 delete(Image).where(Image.project_id == project_id)
             )
