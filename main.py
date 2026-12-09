@@ -30,7 +30,7 @@ from exceptions.auth_exceptions import(
     CompromisedPasswordError,
     RefreshTokenReuseDetectedError
     )
-from routers import projects, users
+from routers import projects, users, health
 
 from core.logging_config import setup_logging
 
@@ -41,6 +41,7 @@ setup_logging()
 
 app.include_router(projects.router)
 app.include_router(users.router)
+app.include_router(health.router)
 
 app.add_exception_handler(
     ProjectNotFoundError,

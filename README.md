@@ -87,6 +87,8 @@ Provision the application bucket and grant a Garage key read and write access to
 
 | Method and path | Access | Behavior |
 | --- | --- | --- |
+| `GET /health/live` | Public | Return `200` when the API process can answer HTTP requests |
+| `GET /health/ready` | Public | Run `SELECT 1` on the configured database. Return `200` on success or `503` on a database error |
 | `POST /users` | Public | Register an account |
 | `POST /users/login` | Public | Sign in with form-encoded credentials |
 | `GET /users/me` | Authenticated | Read the current user |
@@ -183,7 +185,7 @@ The [Backend CI workflow](.github/workflows/ci.yml) runs for pull requests targe
 ## Next milestones
 
 1. Confirm the scope of Skills, Links, and the public frontend over the project and image API.
-2. Review application health checks, logging, secret handling, Redis outage behavior, and browser security. Set CORS and assess CSRF and XSS protections against the frontend's authentication and rendering choices.
+2. Review logging, secret handling, Redis outage behavior, and browser security. Set CORS and assess CSRF and XSS protections against the frontend's authentication and rendering choices.
 3. Containerize the API and cleanup command after verifying their local execution. Configure recurring cleanup.
 4. Configure Nginx as the reverse proxy, HTTPS, and trusted proxy settings. Evaluate load balancing when running multiple application instances and run production smoke tests.
 
