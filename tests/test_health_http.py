@@ -49,4 +49,4 @@ def test_readiness_returns_503_when_database_is_unavailable(
         health.__name__,
         logging.WARNING,
         "Database readiness check failed (OperationalError)",
-    ) in caplog.record_tuple
+    ) in caplog.record_tuples
