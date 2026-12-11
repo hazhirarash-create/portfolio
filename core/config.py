@@ -3,21 +3,31 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+def read_positive_int(name: str, default: str) -> int:
+    error_message = f"{name} must be a positive integer"
+
+    try:
+        value = int(os.getenv(name, default))
+    except ValueError:
+        raise RuntimeError(error_message) from None
+
+    if value <= 0:
+        raise RuntimeError(error_message)
+    return value
+
 SECRET_KEY = os.getenv("SECRET_KEY")
-if SECRET_KEY is None:
-    raise RuntimeError(
-        "SECRET_KEY environment variable is not set"
-        )
+if SECRET_KEY is None or not SECRET_KEY.strip():
+    raise RuntimeError("SECRET_KEY must be set to a non-blank value")
+
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+ACCESS_TOKEN_EXPIRE_MINUTES = read_positive_int("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 
 REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
 REDIS_CONNECT_TIMEOUT = float(os.getenv("REDIS_CONNECT_TIMEOUT", "1"))
 REDIS_SOCKET_TIMEOUT = float(os.getenv("REDIS_SOCKET_TIMEOUT", "1"))
 
-REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
-
+REFRESH_TOKEN_EXPIRE_DAYS = read_positive_int("REFRESH_TOKEN_EXPIRE_DAYS", "7")
 
 # S3-compatible Object Storage (Garage)
 S3_ENDPOINT_URL = os.getenv(
