@@ -48,7 +48,7 @@ the API.
 | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS` | Access and refresh token lifetimes. Default to 30 minutes and 7 days. |
 | `DATABASE_URL` | Application and Alembic database URL. Defaults to `sqlite:///portfolio.db`. Export it before starting the API, Alembic, or the CLI when using PostgreSQL. |
 | `REDIS_HOST`, `REDIS_PORT` | Login rate limiter endpoint. Default to `localhost:6379`. |
-| `REDIS_CONNECT_TIMEOUT`, `REDIS_SOCKET_TIMEOUT` | Redis timeouts in seconds. Both default to `1`. |
+| `REDIS_CONNECT_TIMEOUT`, `REDIS_SOCKET_TIMEOUT` | Connection and socket operation timeouts in seconds. Both must be finite numbers greater than zero and default to `1`. | |
 | `S3_ENDPOINT_URL`, `S3_REGION`, `S3_BUCKET_NAME` | Garage endpoint, signing region, and application bucket. Default to `http://127.0.0.1:3900`, `garage`, and `portfolio-images`. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Garage access key pair read by Boto3. Export them in the shell that runs the API, CLI, or integration test. |
 
