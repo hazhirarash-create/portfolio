@@ -1306,3 +1306,28 @@ def test_delete_draft_project_as_admin_removes_images_and_queues_files(
             (S3_BUCKET_NAME, first_key),
             (S3_BUCKET_NAME, second_key),
         }
+
+def test_public_project_returns_title_and_description_as_json(
+    db_session,
+    http_client,
+
+):
+    title = "Portfolio <v2>"
+    description = "Notes on <draft> & review."
+    project = Project(
+        title=title,
+        description=description,
+        github_url="https://github.com/example/portfolio",
+        is_published=True,
+    )
+    db_session.add(project)
+    db_session.commit()
+
+    response = http_client.get(f"/projects/{project.id}")
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].split(";")[0] == "application/json"
+
+    data = response.json()
+    assert data["title"] == title
+    assert data["description"] == description

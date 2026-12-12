@@ -107,6 +107,11 @@ Send the refresh token in the `refresh_token` JSON field for refresh
 and logout. The HTTP tests also verify that supplying either token only
 as a cookie does not satisfy these endpoints' authentication requirements.
 
+Project titles and descriptions are plain-text fields in the JSON API.
+Render these fields as text in the browser, for example with `textContent`
+when using the DOM directly. The project detail HTTP test checks that the
+API returns `application/json` and preserves the original field values.
+
 The public image URL uses a UUID token. The administration endpoint uses the numeric image ID returned by the API, which also lets admins delete legacy image records that have no Garage storage key.
 
 ### Image lifecycle
