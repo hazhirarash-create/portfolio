@@ -101,6 +101,12 @@ Provision the application bucket and grant a Garage key read and write access to
 | `GET /projects/{project_id}/images/{image_token}` | Public | Read image bytes for a published project |
 | `DELETE /projects/{project_id}/images/by-id/{image_id}` | Admin | Delete an image record and queue cleanup, with an empty `204` response |
 
+Login returns both tokens in the JSON response. Send the access token in
+the `Authorization: Bearer <access_token>` header for protected routes.
+Send the refresh token in the `refresh_token` JSON field for refresh
+and logout. The HTTP tests also verify that supplying either token only
+as a cookie does not satisfy these endpoints' authentication requirements.
+
 The public image URL uses a UUID token. The administration endpoint uses the numeric image ID returned by the API, which also lets admins delete legacy image records that have no Garage storage key.
 
 ### Image lifecycle
