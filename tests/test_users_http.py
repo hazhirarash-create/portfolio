@@ -1,5 +1,5 @@
 
-from models.models import User, RefreshToken
+from models.models import User, RefreshToken, RefreshTokenStatus
 import pytest
 from main import app
 from security.jwt_handler import create_access_token
@@ -468,7 +468,15 @@ def test_get_me_with_valid_access_token(
         login_response.text
     )
 
+    assert "set-cookie" not in login_response.headers
     access_token = login_response.json()["access_token"]
+
+    http_client.cookies.set("access_token", access_token)
+    cookie_only_response = http_client.get("/users/me")
+    http_client.cookies.delete("access_token")
+
+    assert cookie_only_response.status_code == 401, cookie_only_response.text
+    assert cookie_only_response.headers["WWW-Authenticate"] == "Bearer"
 
     response = http_client.get(
         "/users/me",
@@ -631,3 +639,22 @@ def test_get_me_rejects_refresh_token(
         == "Bearer"
     )
    
+@pytest.mark.parametrize("path", ["/users/refresh", "/users/logout"])
+def test_user_route_requires_refresh_token_in_body(
+    path, http_client, db_session, active_refresh_token
+):
+    http_client.cookies.set("refresh_token", active_refresh_token["token"])
+    response = http_client.post(path, json={})
+
+    assert response.status_code == 422, response.text
+    assert any(
+        error["loc"] == ["body", "refresh_token"] and error["type"] == "missing"
+        for error in response.json()["detail"]
+    )
+
+    token_record = (
+        db_session.query(RefreshToken)
+        .filter_by(jti=active_refresh_token["jti"])
+        .one()
+    )
+    assert token_record.status == RefreshTokenStatus.ACTIVE
