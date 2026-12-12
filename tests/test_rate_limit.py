@@ -14,6 +14,8 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
 import security.rate_limit as rate_limit_module
+from models.models import User
+from security.password import hash_password
 
 def test_rate_limit_allows_five_requests_and_rejects_sixth():
     key = f"test:login_rate_limit:{uuid.uuid4()}"
@@ -252,3 +254,40 @@ def test_rate_limit_window_boundary_is_inclusive():
     finally:
         redis_client.delete(key)
 
+@pytest.mark.parametrize(
+    ("password_is_correct", "expected_status"),
+    [(True, 200), (False, 401)],
+    ids=["correct-password", "wrong-password"],
+)
+def test_login_during_redis_outage(
+    db_session, http_client, monkeypatch, caplog, password_is_correct, expected_status
+):
+    password = "PortfolioOutageTest_2026!Q7"
+    user = User(
+        username="redis_outage_user",
+        email="redis-outage@example.com",
+        hashed_password=hash_password(password),
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+
+    def unavailable_script(keys, args):
+        raise redis.exceptions.ConnectionError("Simulated Redis outage")
+
+    monkeypatch.setattr(rate_limit_module, "rate_limit_script", unavailable_script)
+
+    submitted_password = password if password_is_correct else "WrongPassword_2026!Q7"
+    response = http_client.post(
+        "/users/login",
+        data={"username": user.username, "password": submitted_password},
+    )
+
+    assert response.status_code == expected_status, response.text
+    assert "Redis unavailable during login rate limiting" in caplog.messages
+
+    if password_is_correct:
+        assert response.json()["access_token"]
+        assert response.json()["refresh_token"]
+    else:
+        assert response.headers["WWW-Authenticate"] == "Bearer"
