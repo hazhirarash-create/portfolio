@@ -58,3 +58,9 @@ S3_BUCKET_NAME = os.getenv(
     "S3_BUCKET_NAME",
     "portfolio-images",
 )
+
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]

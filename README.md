@@ -49,6 +49,7 @@ the API.
 | `DATABASE_URL` | Application and Alembic database URL. Defaults to `sqlite:///portfolio.db`. Export it before starting the API, Alembic, or the CLI when using PostgreSQL. |
 | `REDIS_HOST`, `REDIS_PORT` | Login rate limiter endpoint. Default to `localhost:6379`. |
 | `REDIS_CONNECT_TIMEOUT`, `REDIS_SOCKET_TIMEOUT` | Connection and socket operation timeouts in seconds. Both must be finite numbers greater than zero and default to `1`. | |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated frontend origins, such as `http://localhost:3000`. Use scheme, host, and port without a path or trailing slash. The default is an empty allowlist. |
 | `S3_ENDPOINT_URL`, `S3_REGION`, `S3_BUCKET_NAME` | Garage endpoint, signing region, and application bucket. Default to `http://127.0.0.1:3900`, `garage`, and `portfolio-images`. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Garage access key pair read by Boto3. Export them in the shell that runs the API, CLI, or integration test. |
 
@@ -185,7 +186,7 @@ The [Backend CI workflow](.github/workflows/ci.yml) runs for pull requests targe
 ## Next milestones
 
 1. Confirm the scope of Skills, Links, and the public frontend over the project and image API.
-2. Review logging, secret handling, Redis outage behavior, and browser security. Set CORS and assess CSRF and XSS protections against the frontend's authentication and rendering choices.
+2. Review logging, secret handling, Redis outage behavior, and browser security.Assess CSRF and XSS protections against the frontend's authentication and rendering choices.
 3. Containerize the API and cleanup command after verifying their local execution. Configure recurring cleanup.
 4. Configure Nginx as the reverse proxy, HTTPS, and trusted proxy settings. Evaluate load balancing when running multiple application instances and run production smoke tests.
 

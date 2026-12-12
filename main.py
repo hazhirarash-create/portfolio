@@ -34,8 +34,18 @@ from routers import projects, users, health
 
 from core.logging_config import setup_logging
 
+from fastapi.middleware.cors import CORSMiddleware
+from core.config import CORS_ALLOWED_ORIGINS
+
 
 app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 setup_logging()
 
