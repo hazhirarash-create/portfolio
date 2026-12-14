@@ -19,7 +19,14 @@ SQLite is the default development database, with foreign keys enabled by the app
 
 ## Local development
 
-Run the Python application and cleanup command from a virtual environment. Garage already has a Compose service for local object storage. Packaging the API and cleanup command in Docker comes after the local workflow is reproducible.
+The backend supports two local execution workflows:
+
+- A Python virtual environment for development and testing.
+- A Docker image for running the API, applying Alembic migrations,
+  and processing pending image deletions.
+
+Garage has a separate Docker Compose configuration for local
+S3-compatible object storage.
 
 ### 1. Install the Python dependencies
 
@@ -48,7 +55,7 @@ the API.
 | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS` | Access and refresh token lifetimes. Default to 30 minutes and 7 days. |
 | `DATABASE_URL` | Application and Alembic database URL. Defaults to `sqlite:///portfolio.db`. Export it before starting the API, Alembic, or the CLI when using PostgreSQL. |
 | `REDIS_HOST`, `REDIS_PORT` | Login rate limiter endpoint. Default to `localhost:6379`. |
-| `REDIS_CONNECT_TIMEOUT`, `REDIS_SOCKET_TIMEOUT` | Connection and socket operation timeouts in seconds. Both must be finite numbers greater than zero and default to `1`. | |
+| `REDIS_CONNECT_TIMEOUT`, `REDIS_SOCKET_TIMEOUT` | Connection and socket operation timeouts in seconds. Both must be finite numbers greater than zero and default to `1`. |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated frontend origins, such as `http://localhost:3000`. Use scheme, host, and port without a path or trailing slash. The default is an empty allowlist. |
 | `S3_ENDPOINT_URL`, `S3_REGION`, `S3_BUCKET_NAME` | Garage endpoint, signing region, and application bucket. Default to `http://127.0.0.1:3900`, `garage`, and `portfolio-images`. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Garage access key pair read by Boto3. Export them in the shell that runs the API, CLI, or integration test. |
@@ -83,6 +90,132 @@ docker compose -f infra/garage/compose.yaml ps garage
 ```
 
 Provision the application bucket and grant a Garage key read and write access to it. For the real-storage integration tests, use a test bucket such as `portfolio-images-test` and grant the chosen key read and write access there as well. Export the access key ID and secret before starting Python. The [Garage CLI guide](https://garagehq.deuxfleurs.fr/documentation/quick-start/#manual-configuration) documents bucket and key provisioning. Local configuration and credentials should stay outside version control.
+
+## Running the backend with Docker
+
+The backend uses a single Python 3.12 image for the FastAPI server,
+Alembic migrations, and the image cleanup command.
+
+The application runs as a non-root user with UID 10001.
+Local credentials, virtual environments, database files, and development
+artifacts are excluded from the build context through `.dockerignore`.
+
+The following smoke test uses Bash, Docker, Python 3, and curl.
+It uses a fresh SQLite database in a named Docker volume.
+
+### 1. Build the image
+
+Run from the repository root.
+
+```bash
+sudo docker build -t portfolio-backend:local .
+```
+
+### 2. Prepare a temporary database volume
+
+Run the following commands in the same Bash session.
+
+```bash
+smoke_volume="portfolio-db-smoke-$(date +%s)"
+smoke_secret="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+
+sudo docker volume create "$smoke_volume"
+
+sudo docker run --rm --user 0 \
+  --mount "type=volume,source=$smoke_volume,target=/data" \
+  portfolio-backend:local chown 10001:10001 /data
+```
+
+The temporary initialization container grants the application user
+write access to the volume. Subsequent containers use the image's
+default non-root user.
+
+### 3. Define a helper for the smoke test
+
+```bash
+run_portfolio_smoke() {
+  sudo docker run --rm \
+    --mount "type=volume,source=${smoke_volume:?},target=/data" \
+    -e "SECRET_KEY=${smoke_secret:?}" \
+    -e DATABASE_URL=sqlite:////data/portfolio.db \
+    "$@"
+}
+```
+
+The helper shares the same database volume and runtime configuration
+across the following containers.
+
+### 4. Apply database migrations
+
+```bash
+run_portfolio_smoke portfolio-backend:local \
+  python -m alembic upgrade head
+
+run_portfolio_smoke portfolio-backend:local \
+  python -m alembic current
+```
+
+### 5. Run the cleanup command
+
+This check uses an empty deletion queue and temporary credentials.
+It does not exercise real object storage operations.
+
+```bash
+run_portfolio_smoke \
+  -e AWS_EC2_METADATA_DISABLED=true \
+  -e AWS_ACCESS_KEY_ID=test \
+  -e AWS_SECRET_ACCESS_KEY=test \
+  -e S3_ENDPOINT_URL=http://127.0.0.1:1 \
+  portfolio-backend:local \
+  python -m scripts.cleanup_images --limit 10
+```
+
+Expected output for an empty queue:
+
+```text
+Image cleanup: completed=0, failed=0
+```
+
+### 6. Start the API
+
+```bash
+run_portfolio_smoke \
+  -p 127.0.0.1:8011:8000 \
+  portfolio-backend:local
+```
+
+From a second terminal, verify the API.
+
+```bash
+curl -i http://127.0.0.1:8011/health/live
+curl -i http://127.0.0.1:8011/health/ready
+curl -i http://127.0.0.1:8011/projects
+```
+
+All three endpoints should return HTTP 200.
+
+Stop the API with Ctrl+C. The named volume retains the SQLite database
+after the containers are removed.
+
+### 7. Verify database persistence
+
+From the original Bash session, start another temporary container.
+
+```bash
+run_portfolio_smoke portfolio-backend:local \
+  python -m alembic current
+```
+
+The database revision should remain at the migration head.
+
+### Scope of this smoke test
+
+This workflow verifies image execution, database migrations, SQLite
+persistence, an empty cleanup queue, and basic HTTP responses.
+
+PostgreSQL, Redis, and Garage integration require separate service
+configuration. Production deployment and scheduled cleanup remain
+upcoming milestones.
 
 ## API overview
 
@@ -196,10 +329,17 @@ The [Backend CI workflow](.github/workflows/ci.yml) runs for pull requests targe
 
 ## Next milestones
 
-1. Confirm the scope of Skills, Links, and the public frontend over the project and image API.
-2. Review logging, secret handling, Redis outage behavior, and browser security.Assess CSRF and XSS protections against the frontend's authentication and rendering choices.
-3. Containerize the API and cleanup command after verifying their local execution. Configure recurring cleanup.
-4. Configure Nginx as the reverse proxy, HTTPS, and trusted proxy settings. Evaluate load balancing when running multiple application instances and run production smoke tests.
+1. Add Docker image build and smoke-test verification to GitHub Actions.
+2. Introduce Docker Compose for the API, PostgreSQL, Redis, Garage,
+   database migrations, and image cleanup.
+3. Configure recurring image cleanup and operational monitoring.
+4. Review production configuration, secrets, logging, backups,
+   and browser security.
+5. Configure Nginx as a reverse proxy with HTTPS and trusted proxy settings.
+6. Evaluate load balancing across multiple application instances.
+7. Complete production deployment and run deployment smoke tests.
+8. Confirm the scope of Skills, Links, and the public frontend.
+   Review CSRF and XSS protections against the final frontend design.
 
 ## Code map
 
