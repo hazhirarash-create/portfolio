@@ -317,6 +317,19 @@ The [Backend CI workflow](.github/workflows/ci.yml) runs for pull requests targe
 | `tests` | Installs the pinned dependencies, checks SQLite migrations, starts Redis, and runs the backend suite. |
 | `postgres-integration` | Starts PostgreSQL 16, creates `portfolio_test_db`, checks its migrations, and runs the PostgreSQL integration tests. |
 | `garage-integration` | Verifies the Garage 2.5.0 binary, starts a temporary single-node server, checks access to the test bucket, and runs both image cleanup scenarios. |
+| `docker-smoke` | Builds the backend image, verifies the non-root runtime user and dependencies, applies SQLite migrations, checks the cleanup CLI, starts the API, and validates HTTP status codes and JSON responses. |
+
+The Docker smoke test uses a temporary SQLite volume shared by
+short-lived migration and cleanup containers and the API container.
+It waits for database readiness with bounded retries before checking
+the liveness, readiness, and public project-list endpoints.
+
+The workflow collects API container logs when a check fails after
+startup and attempts to remove the temporary container and volume
+regardless of the test outcome.
+
+The Docker job uses an empty cleanup queue. Real object storage
+operations are verified separately by the Garage integration job.
 
 ### Local verification
 
@@ -329,17 +342,19 @@ The [Backend CI workflow](.github/workflows/ci.yml) runs for pull requests targe
 
 ## Next milestones
 
-1. Add Docker image build and smoke-test verification to GitHub Actions.
-2. Introduce Docker Compose for the API, PostgreSQL, Redis, Garage,
+1. Introduce Docker Compose for the API, PostgreSQL, Redis, Garage,
    database migrations, and image cleanup.
+2. Configure service networking, health checks, and startup dependencies.
 3. Configure recurring image cleanup and operational monitoring.
-4. Review production configuration, secrets, logging, backups,
-   and browser security.
-5. Configure Nginx as a reverse proxy with HTTPS and trusted proxy settings.
-6. Evaluate load balancing across multiple application instances.
-7. Complete production deployment and run deployment smoke tests.
-8. Confirm the scope of Skills, Links, and the public frontend.
-   Review CSRF and XSS protections against the final frontend design.
+4. Implement and verify database and object storage backup and restore
+   procedures.
+5. Review production configuration, secrets, logging, and browser security.
+6. Configure Nginx as a reverse proxy with HTTPS and trusted proxy settings.
+7. Evaluate load balancing across multiple application instances.
+8. Add an image publishing and deployment workflow.
+9. Complete production deployment and verify the deployed services.
+10. Confirm the scope of Skills, Links, and the public frontend.
+    Review CSRF and XSS protections against the final frontend design.
 
 ## Code map
 
