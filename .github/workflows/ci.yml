@@ -179,5 +179,128 @@ jobs:
                       break
           PY
 
-          python -m pytest -q -rs tests/test_garage_image_integration.py  
-              
+          python -m pytest -q -rs tests/test_garage_image_integration.py
+
+  docker-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build the backend image
+        run: docker build -t portfolio-backend:ci .
+
+      - name: Check the application user and dependencies
+        run: |
+          app_uid="$(docker run --rm portfolio-backend:ci id -u)"
+          echo "Application UID = $app_uid"
+          test "$app_uid" = "10001"
+          docker run --rm portfolio-backend:ci python -m pip check
+
+      - name: Prepare a temporary SQLite volume
+        run: |
+          volume="$(docker volume create)"
+          echo "SMOKE_VOLUME=$volume" >> "$GITHUB_ENV"
+          docker run --rm --user 0 \
+            --mount "type=volume,source=$volume,target=/data" \
+            portfolio-backend:ci chown 10001:10001 /data
+
+      - name: Apply and verify SQLite migrations
+        run: |
+          run_alembic() {
+            docker run --rm \
+              --mount "type=volume,source=${SMOKE_VOLUME:?},target=/data" \
+              -e DATABASE_URL=sqlite:////data/portfolio.db \
+              portfolio-backend:ci python -m alembic "$@"
+          }
+
+          run_alembic upgrade head
+          run_alembic current --check-heads
+          run_alembic check
+
+      - name: Verify cleanup on an empty queue
+        run: |
+          result="$(docker run --rm --network none \
+            --mount "type=volume,source=${SMOKE_VOLUME:?},target=/data" \
+            -e DATABASE_URL=sqlite:////data/portfolio.db \
+            -e SECRET_KEY=portfolio-ci-test-signing-key-not-for-production \
+            -e AWS_EC2_METADATA_DISABLED=true \
+            -e AWS_ACCESS_KEY_ID=test \
+            -e AWS_SECRET_ACCESS_KEY=test \
+            -e S3_ENDPOINT_URL=http://127.0.0.1:1 \
+            portfolio-backend:ci python -m scripts.cleanup_images --limit 10)"
+          echo "$result"
+          test "$result" = "Image cleanup: completed=0, failed=0"
+
+      - name: Start the API
+        run: |
+          api_id="$(docker run -d \
+            --mount "type=volume,source=${SMOKE_VOLUME:?},target=/data" \
+            -e DATABASE_URL=sqlite:////data/portfolio.db \
+            -e SECRET_KEY=portfolio-ci-test-signing-key-not-for-production \
+            -e AWS_EC2_METADATA_DISABLED=true \
+            -p 127.0.0.1:8011:8000 \
+            portfolio-backend:ci)"
+          echo "API_ID=$api_id" >> "$GITHUB_ENV"
+
+      - name: Wait for database readiness
+        shell: bash
+        run: |
+          for attempt in {1..20}; do
+            if code=$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' \
+              http://127.0.0.1:8011/health/ready) && [ "$code" = 200 ]; then
+              echo "Ready on attempt $attempt"
+              exit 0
+            fi
+            echo "Attempt $attempt: HTTP $code"
+            sleep 1
+          done
+          exit 1
+
+      - name: Verify HTTP status and JSON responses
+        run: |
+          python3 - <<'PY'
+          import json
+          from http.client import HTTPConnection
+
+          expected = {
+              "/health/live": {"status": "ok"},
+              "/health/ready": {"status": "ready"},
+              "/projects": {"projects": [], "total": 0, "page": 1, "limit": 10},
+          }
+
+          for path, body in expected.items():
+              conn = HTTPConnection("127.0.0.1", 8011, timeout=3)
+              try:
+                  conn.request("GET", path)
+                  response = conn.getresponse()
+                  print(path, response.status)
+                  if response.status != 200:
+                      raise SystemExit(f"{path}: expected HTTP 200")
+                  if response.headers.get_content_type() != "application/json":
+                      raise SystemExit(f"{path}: expected JSON")
+                  actual = json.load(response)
+                  if actual != body:
+                      raise SystemExit(f"{path}: expected {body}, got {actual}")
+              finally:
+                  conn.close()
+          PY
+
+      - name: Show API logs on failure
+        if: failure() && env.API_ID != ''
+        run: docker logs --tail 100 "$API_ID"
+
+      - name: Remove the API container
+        if: always() && env.API_ID != ''
+        run: docker rm -f "$API_ID"
+
+      - name: Remove the temporary SQLite volume
+        if: always()
+        run: |
+          if [ -n "${SMOKE_VOLUME:-}" ]; then
+            docker volume rm "$SMOKE_VOLUME"
+          fi
