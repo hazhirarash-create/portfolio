@@ -92,6 +92,72 @@ jobs:
       - name: Run PostgreSQL integration tests
         run: python -m pytest -q tests/test_postgres_refresh_integration.py
 
+  postgres-permissions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Start PostgreSQL and create the database
+        run: |
+          sudo systemctl start postgresql.service
+          pg_isready -h 127.0.0.1 -p 5432
+          sudo -u postgres createdb portfolio_dev
+
+      - name: Provision PostgreSQL roles
+        run: |
+          sudo -u postgres psql -X -d portfolio_dev -f - \
+            < infra/postgres/roles.sql
+
+      - name: Run migrations as the migration role
+        env:
+          DATABASE_URL: "postgresql+psycopg://portfolio_migrator@127.0.0.1:5432/portfolio_dev"
+        run: |
+          password=$(openssl rand -hex 32)
+          echo "::add-mask::$password"
+
+          printf "ALTER ROLE portfolio_migrator PASSWORD '%s';\n" "$password" \
+            | sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d portfolio_dev
+
+          export PGPASSWORD="$password"
+
+          python -m alembic upgrade head
+          python -m alembic current
+          python -m alembic check
+
+      - name: Grant application permissions
+        run: |
+          sudo -u postgres psql -X -d portfolio_dev -f - \
+            < infra/postgres/permissions.sql
+
+      - name: Verify PostgreSQL permissions
+        run: |
+          sudo -u postgres psql -X -d portfolio_dev -f - \
+            < infra/postgres/verify_permissions.sql
+
+      - name: Verify repeatable role and permission setup
+        run: |
+          sudo -u postgres psql -X -d portfolio_dev -f - \
+            < infra/postgres/roles.sql
+
+          sudo -u postgres psql -X -d portfolio_dev -f - \
+            < infra/postgres/permissions.sql
+
+          sudo -u postgres psql -X -d portfolio_dev -f - \
+            < infra/postgres/verify_permissions.sql
+
   garage-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

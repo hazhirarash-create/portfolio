@@ -404,6 +404,7 @@ The [Backend CI workflow](.github/workflows/ci.yml) runs for pull requests targe
 | --- | --- |
 | `tests` | Installs the pinned dependencies, checks SQLite migrations, starts Redis, and runs the backend suite. |
 | `postgres-integration` | Starts PostgreSQL 16, creates `portfolio_test_db`, checks its migrations, and runs the PostgreSQL integration tests. |
+| `postgres-permissions` | Provisions PostgreSQL roles, applies Alembic migrations as `portfolio_migrator`, grants application permissions, verifies ownership and access restrictions, and repeats the setup to check repeatability. |
 | `garage-integration` | Verifies the Garage 2.5.0 binary, starts a temporary single-node server, checks access to the test bucket, and runs both image cleanup scenarios. |
 | `docker-smoke` | Builds the backend image, verifies the non-root runtime user and dependencies, applies SQLite migrations, checks the cleanup CLI, starts the API, and validates HTTP status codes and JSON responses. |
 
@@ -430,9 +431,9 @@ operations are verified separately by the Garage integration job.
 
 ## Next milestones
 
-1. Integrate PostgreSQL permission verification into GitHub Actions,
-   configure database credentials, and complete the transition from
-   SQLite to PostgreSQL for the Compose API.
+1. Configure application and migration database credentials,
+   migrate existing SQLite data to PostgreSQL, and connect the
+   Compose API using the restricted `portfolio_app` role.
 2. Extend Docker Compose with Redis, Garage, database migrations,
    service health checks, and startup dependencies.
 3. Configure recurring image cleanup and operational monitoring.
