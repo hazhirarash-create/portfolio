@@ -25,8 +25,14 @@ The backend supports two local execution workflows:
 - A Docker image for running the API, applying Alembic migrations,
   and processing pending image deletions.
 
-Garage has a separate Docker Compose configuration for local
-S3-compatible object storage.
+The root [Compose configuration](compose.yaml) defines the API and
+PostgreSQL 16 services. PostgreSQL uses a named volume and a readiness
+health check. The API currently uses SQLite while the PostgreSQL
+application integration is being completed.
+
+Image operations require a separately running Garage instance.
+Redis and Garage integration with the root Compose configuration
+are planned.
 
 ### 1. Install the Python dependencies
 
@@ -80,14 +86,11 @@ For PostgreSQL development, provision a database and a role with schema access, 
 
 Regular account registration is available at `POST /users`. After creating a local account, an operator can grant it admin access in the same development database by setting its `users.is_admin` value to true. Use `POST /users/login` to obtain the Bearer token for the admin endpoints.
 
-### 3. Start Garage for image operations
+### 3. Connect to Garage for image operations
 
-Create a local `infra/garage/garage.toml` using the [Garage configuration guide](https://garagehq.deuxfleurs.fr/documentation/quick-start/). The [Compose file](infra/garage/compose.yaml) mounts it as `/etc/garage.toml`, persists metadata at `/var/lib/garage/meta` and object data at `/var/lib/garage/data`, and publishes the S3 port at `127.0.0.1:3900`.
+For a new instance, follow the [Garage quick start](https://garagehq.deuxfleurs.fr/documentation/quick-start/). The API running on the host expects the S3 endpoint at `http://127.0.0.1:3900` by default. Set `S3_ENDPOINT_URL` if your endpoint differs.
 
-```bash
-docker compose -f infra/garage/compose.yaml up -d garage
-docker compose -f infra/garage/compose.yaml ps garage
-```
+If you used the previous standalone Compose setup, keep your local `infra/garage/garage.toml` and the existing metadata and data volumes. Garage integration with the root Compose file is planned.
 
 Provision the application bucket and grant a Garage key read and write access to it. For the real-storage integration tests, use a test bucket such as `portfolio-images-test` and grant the chosen key read and write access there as well. Export the access key ID and secret before starting Python. The [Garage CLI guide](https://garagehq.deuxfleurs.fr/documentation/quick-start/#manual-configuration) documents bucket and key provisioning. Local configuration and credentials should stay outside version control.
 
@@ -217,6 +220,91 @@ PostgreSQL, Redis, and Garage integration require separate service
 configuration. Production deployment and scheduled cleanup remain
 upcoming milestones.
 
+## PostgreSQL roles and permissions
+
+The local PostgreSQL environment separates database administration,
+schema migrations, and application access into three roles.
+
+| Role | Responsibility |
+|---|---|
+| `postgres` | Database administration and initial provisioning |
+| `portfolio_migrator` | Alembic migrations and ownership of application tables and sequences |
+| `portfolio_app` | Application data access with explicitly granted privileges |
+
+The application role receives table-specific permissions,
+column-level update permissions, and sequence usage privileges.
+It does not require ownership of application tables or access to
+Alembic revision metadata.
+
+### Database provisioning scripts
+
+The PostgreSQL scripts are located in [`infra/postgres/`](infra/postgres/).
+
+| Script | Purpose |
+|---|---|
+| [`roles.sql`](infra/postgres/roles.sql) | Creates missing roles, validates role attributes, and configures database and schema access |
+| [`permissions.sql`](infra/postgres/permissions.sql) | Grants application permissions on existing tables, columns, and sequences |
+| [`verify_permissions.sql`](infra/postgres/verify_permissions.sql) | Performs read-only checks of the expected database permission policy |
+
+### Provisioning order
+
+1. Start the PostgreSQL service.
+2. Run `roles.sql` against `portfolio_dev`.
+3. Configure passwords for newly created login roles.
+4. Apply Alembic migrations as `portfolio_migrator`.
+5. Run `permissions.sql`.
+6. Run `verify_permissions.sql`.
+
+The scripts are designed for the local `portfolio_dev` database.
+Role creation preserves existing passwords. Newly created roles
+require separate password provisioning for password authentication.
+
+### Apply roles and schema permissions
+
+```bash
+docker compose exec -T db \
+  psql -X -U postgres -d portfolio_dev -f - \
+  < infra/postgres/roles.sql
+```
+
+### Apply application permissions
+
+Run this after applying the database migrations.
+
+```bash
+docker compose exec -T db \
+  psql -X -U postgres -d portfolio_dev -f - \
+  < infra/postgres/permissions.sql
+```
+
+### Verify the permission policy
+
+```bash
+docker compose exec -T db \
+  psql -X -U postgres -d portfolio_dev -f - \
+  < infra/postgres/verify_permissions.sql
+```
+
+The verification script checks:
+
+- Expected application role attributes and schema privileges.
+- Separation between application and migration roles.
+- Expected tables and sequences in the public schema.
+- Table and sequence ownership.
+- Required and prohibited table-level permissions.
+- Column-level update restrictions.
+- Sequence associations and usage permissions.
+- Privilege delegation and role administration privileges.
+
+The script runs in a read-only transaction and exits with a
+non-zero status when a checked policy requirement fails.
+
+New tables and sequences require an explicit review of the
+permission policy and its verification rules.
+
+Automatic database provisioning and application database
+configuration are upcoming milestones.
+
 ## API overview
 
 | Method and path | Access | Behavior |
@@ -316,6 +404,7 @@ The [Backend CI workflow](.github/workflows/ci.yml) runs for pull requests targe
 | --- | --- |
 | `tests` | Installs the pinned dependencies, checks SQLite migrations, starts Redis, and runs the backend suite. |
 | `postgres-integration` | Starts PostgreSQL 16, creates `portfolio_test_db`, checks its migrations, and runs the PostgreSQL integration tests. |
+| `postgres-permissions` | Provisions PostgreSQL roles, applies Alembic migrations as `portfolio_migrator`, grants application permissions, verifies ownership and access restrictions, and repeats the setup to check repeatability. |
 | `garage-integration` | Verifies the Garage 2.5.0 binary, starts a temporary single-node server, checks access to the test bucket, and runs both image cleanup scenarios. |
 | `docker-smoke` | Builds the backend image, verifies the non-root runtime user and dependencies, applies SQLite migrations, checks the cleanup CLI, starts the API, and validates HTTP status codes and JSON responses. |
 
@@ -342,9 +431,11 @@ operations are verified separately by the Garage integration job.
 
 ## Next milestones
 
-1. Introduce Docker Compose for the API, PostgreSQL, Redis, Garage,
-   database migrations, and image cleanup.
-2. Configure service networking, health checks, and startup dependencies.
+1. Configure application and migration database credentials,
+   migrate existing SQLite data to PostgreSQL, and connect the
+   Compose API using the restricted `portfolio_app` role.
+2. Extend Docker Compose with Redis, Garage, database migrations,
+   service health checks, and startup dependencies.
 3. Configure recurring image cleanup and operational monitoring.
 4. Implement and verify database and object storage backup and restore
    procedures.
@@ -362,5 +453,6 @@ operations are verified separately by the Garage integration job.
 - [`services/`](services/) contains business rules and transaction boundaries.
 - [`models/`](models/), [`schemas/`](schemas/), and [`alembic/`](alembic/) contain database models, API schemas, and migrations.
 - [`security/`](security/) contains JWT, password, and Redis rate-limiting code.
-- [`storage/`](storage/), [`scripts/`](scripts/), and [`infra/garage/`](infra/garage/) contain the S3 adapter, cleanup command, and local Garage configuration.
+- [`storage/`](storage/) and [`scripts/`](scripts/) contain the S3 adapter and image cleanup command.
 - [`tests/`](tests/) contains unit, HTTP, migration, and integration tests.
+- [`infra/postgres/`](infra/postgres/) contains PostgreSQL role provisioning, application permission grants, and automated permission verification.
