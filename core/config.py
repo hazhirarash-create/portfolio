@@ -1,8 +1,9 @@
 import os
 from math import isfinite
-from dotenv import load_dotenv
+from core.environment import load_project_env
 
-load_dotenv()
+
+load_project_env()
 
 def read_positive_int(name: str, default: str) -> int:
     error_message = f"{name} must be a positive integer"

@@ -1,16 +1,19 @@
 import os
 
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "sqlite:///portfolio.db",
-)
+from core.database_config import resolve_database_url
+from core.environment import load_project_env
 
 
-def create_db_engine(database_url: str):
+load_project_env()
+
+DATABASE_URL = resolve_database_url(os.environ)
+
+
+def create_db_engine(database_url: str | URL):
     db_engine = create_engine(
         database_url,
         echo=False,
@@ -21,7 +24,7 @@ def create_db_engine(database_url: str):
         @event.listens_for(db_engine, "connect")
         def enable_sqlite_foreign_keys(
             dbapi_connection,
-            connection_record,
+            _connection_record,
         ):
             cursor = dbapi_connection.cursor()
 

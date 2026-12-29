@@ -47,7 +47,7 @@ def test_cleanup_command_rejects_invalid_limit_before_loading_config(
 ):
     monkeypatch.setattr(sys, "argv", ["cleanup_images", "--limit", "0"])
     load_config = Mock()
-    monkeypatch.setattr(cleanup_images, "load_dotenv", load_config)
+    monkeypatch.setattr(cleanup_images, "load_project_env", load_config)
 
     with pytest.raises(SystemExit) as exc_info:
         cleanup_images.main()
