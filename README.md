@@ -59,7 +59,15 @@ the API.
 | `SECRET_KEY` | Required JWT signing secret. |
 | `ALGORITHM` | JWT signing algorithm. Defaults to `HS256`. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS` | Access and refresh token lifetimes. Default to 30 minutes and 7 days. |
-| `DATABASE_URL` | Application and Alembic database URL. Defaults to `sqlite:///portfolio.db`. Export it before starting the API, Alembic, or the CLI when using PostgreSQL. |
+| `DATABASE_URL` | Complete SQLAlchemy connection URL for the application and Alembic. Mutually exclusive with the PostgreSQL component settings. |
+| `DB_HOST` | PostgreSQL server hostname or IP address. |
+| `DB_PORT` | PostgreSQL server port, from `1` to `65535`. |
+| `DB_NAME` | PostgreSQL database name. |
+| `DB_USER` | PostgreSQL login role for the current process. |
+| `DB_PASSWORD` | Password for the configured PostgreSQL role. |
+| `POSTGRES_PASSWORD` | Administrative PostgreSQL initialization password required by the local Compose database service. |
+| `PG_TEST_DATABASE_URL` | Connection URL for the dedicated PostgreSQL integration test database. |
+| `PYTHON_DOTENV_DISABLED` | Set to `1` to prevent the Python application from loading values from `.env`. |
 | `REDIS_HOST`, `REDIS_PORT` | Login rate limiter endpoint. Default to `localhost:6379`. |
 | `REDIS_CONNECT_TIMEOUT`, `REDIS_SOCKET_TIMEOUT` | Connection and socket operation timeouts in seconds. Both must be finite numbers greater than zero and default to `1`. |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated frontend origins, such as `http://localhost:3000`. Use scheme, host, and port without a path or trailing slash. The default is an empty allowlist. |
@@ -82,7 +90,81 @@ curl -i http://127.0.0.1:8000/projects
 
 A fresh database returns `200 OK` with an empty project list. Open [Swagger UI](http://127.0.0.1:8000/docs) to explore the API. The generated signing secret lasts for that shell session. Use a stable secret for an environment where issued tokens need to remain valid across restarts.
 
-For PostgreSQL development, provision a database and a role with schema access, then export its `postgresql+psycopg://...` connection URL as `DATABASE_URL` before running the migration and API commands. `python -m alembic current` shows the connected database revision. `python -m alembic heads` shows the latest revision in the repo, currently **`4f0d8b2c6a91`**.
+### Database configuration
+
+The application and Alembic share the same database configuration
+resolver in [`core/database_config.py`](core/database_config.py).
+
+The project supports two mutually exclusive configuration methods.
+
+#### Option A: Complete connection URL
+
+```dotenv
+DATABASE_URL=sqlite:///portfolio.db
+```
+
+For PostgreSQL, use an explicit Psycopg 3 connection URL.
+
+```dotenv
+DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE
+```
+
+Percent-encode special characters in credentials when supplying
+a complete connection URL. Replace all placeholders with values
+appropriate to your environment.
+
+#### Option B: PostgreSQL component settings
+
+```dotenv
+DB_HOST=127.0.0.1
+DB_PORT=5432
+DB_NAME=portfolio_dev
+DB_USER=portfolio_app
+DB_PASSWORD=<your-local-password>
+```
+
+All five settings are required. Supply the original password value
+when using component settings. SQLAlchemy constructs the connection
+URL programmatically.
+
+Use the database hostname appropriate to the execution environment.
+The current Compose PostgreSQL service does not publish a host port.
+
+#### Configuration rules
+
+- Supported driver names are `sqlite` and `postgresql+psycopg`.
+- Without database settings, the development default is
+  `sqlite:///portfolio.db`.
+- A complete connection URL cannot be combined with any of the
+  five PostgreSQL component settings.
+- Missing or blank required settings are rejected.
+- Explicit ports must be between `1` and `65535`.
+- Unsupported database drivers are rejected during configuration.
+- Existing process environment variables take precedence over
+  same-named values in the project `.env` file.
+- Set `PYTHON_DOTENV_DISABLED=1` to disable Python dotenv loading.
+
+The API and migration processes should target the same database
+using separate credentials. Use `portfolio_app` for application
+requests and `portfolio_migrator` for schema migrations.
+
+The current Compose API still uses SQLite. Migrating existing data
+and configuring PostgreSQL credentials for the Compose API are
+upcoming milestones.
+
+#### Migration checks
+
+```bash
+python -m alembic current
+python -m alembic heads
+python -m alembic check
+```
+
+`current` reports the connected database revision. `heads` reports
+the latest revisions available in the repository. `check` verifies
+whether Alembic detects pending schema changes through autogeneration.
+
+The current migration head is `4f0d8b2c6a91`.
 
 Regular account registration is available at `POST /users`. After creating a local account, an operator can grant it admin access in the same development database by setting its `users.is_admin` value to true. Use `POST /users/login` to obtain the Bearer token for the admin endpoints.
 
@@ -365,14 +447,64 @@ python -m pytest -q \
 
 ### PostgreSQL, Redis, and Garage integration
 
-**PostgreSQL.** Start PostgreSQL and set `PG_TEST_DATABASE_URL` to an existing, dedicated database named **`portfolio_test_db`**. Confirm that the URL points to the test database before migrating it. The fixture checks the database name and requires that it be at Alembic head.
+**PostgreSQL.** Start PostgreSQL and export `PG_TEST_DATABASE_URL`
+for an existing, dedicated database named `portfolio_test_db`.
+
+Confirm that the URL targets the test database before applying
+migrations. The integration fixture checks the database name and
+expects the schema to be at Alembic head.
+
+Run the following commands in Bash from the repository root.
 
 ```bash
-DATABASE_URL="$PG_TEST_DATABASE_URL" python -m alembic upgrade head
-DATABASE_URL="$PG_TEST_DATABASE_URL" python -m alembic current
-DATABASE_URL="$PG_TEST_DATABASE_URL" python -m alembic check
-python -m pytest -q tests/test_postgres_refresh_integration.py
+(
+    set -e
+
+    unset DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD
+
+    export PYTHON_DOTENV_DISABLED=1
+    export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+
+    export DATABASE_URL="${PG_TEST_DATABASE_URL:?Set PG_TEST_DATABASE_URL first}"
+
+    python - <<'PY'
+import os
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+url = make_url(os.environ["DATABASE_URL"])
+
+if url.drivername != "postgresql+psycopg":
+    raise RuntimeError("Expected PostgreSQL with Psycopg 3")
+
+if url.database != "portfolio_test_db":
+    raise RuntimeError("Expected portfolio_test_db")
+
+engine = create_engine(url)
+
+with engine.connect() as connection:
+    name = connection.execute(
+        text("SELECT current_database()")
+    ).scalar_one()
+
+if name != "portfolio_test_db":
+    raise RuntimeError("Connected to an unexpected database")
+
+print("Verified PostgreSQL test database")
+PY
+
+    python -m alembic upgrade head
+    python -m alembic current
+    python -m alembic check
+
+    python -m pytest -q tests/test_postgres_refresh_integration.py
+)
 ```
+
+The subshell isolates temporary configuration changes from the
+parent shell. Disabling dotenv loading prevents local PostgreSQL
+component settings from conflicting with the test database URL.
 
 The tests cover refresh rotation, reuse detection, logout, rollback, and concurrent transactions. The image cases cover both project-deletion orderings.
 
@@ -403,8 +535,8 @@ The [Backend CI workflow](.github/workflows/ci.yml) runs for pull requests targe
 | Job | What it verifies |
 | --- | --- |
 | `tests` | Installs the pinned dependencies, checks SQLite migrations, starts Redis, and runs the backend suite. |
-| `postgres-integration` | Starts PostgreSQL 16, creates `portfolio_test_db`, checks its migrations, and runs the PostgreSQL integration tests. |
-| `postgres-permissions` | Provisions PostgreSQL roles, applies Alembic migrations as `portfolio_migrator`, grants application permissions, verifies ownership and access restrictions, and repeats the setup to check repeatability. |
+| `postgres-integration` | Starts PostgreSQL 16, creates `portfolio_test_db`, applies migrations using a complete connection URL, and runs the PostgreSQL integration tests. |
+| `postgres-permissions` | Provisions PostgreSQL roles, applies migrations as `portfolio_migrator` using separate `DB_*` connection settings, verifies ownership and access restrictions, and checks repeatable permission provisioning. |
 | `garage-integration` | Verifies the Garage 2.5.0 binary, starts a temporary single-node server, checks access to the test bucket, and runs both image cleanup scenarios. |
 | `docker-smoke` | Builds the backend image, verifies the non-root runtime user and dependencies, applies SQLite migrations, checks the cleanup CLI, starts the API, and validates HTTP status codes and JSON responses. |
 
@@ -456,3 +588,6 @@ operations are verified separately by the Garage integration job.
 - [`storage/`](storage/) and [`scripts/`](scripts/) contain the S3 adapter and image cleanup command.
 - [`tests/`](tests/) contains unit, HTTP, migration, and integration tests.
 - [`infra/postgres/`](infra/postgres/) contains PostgreSQL role provisioning, application permission grants, and automated permission verification.
+- [`core/environment.py`](core/environment.py) loads the project environment file while preserving existing process environment values.
+- [`core/database_config.py`](core/database_config.py) validates database settings, resolves connection URLs, rejects conflicting configuration sources, and enforces the supported driver policy.
+- [`database.py`](database.py) creates SQLAlchemy engines and manages application database sessions.

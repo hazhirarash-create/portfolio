@@ -121,9 +121,13 @@ jobs:
           sudo -u postgres psql -X -d portfolio_dev -f - \
             < infra/postgres/roles.sql
 
-      - name: Run migrations as the migration role
+      - name: Run migrations using PostgreSQL component settings
         env:
-          DATABASE_URL: "postgresql+psycopg://portfolio_migrator@127.0.0.1:5432/portfolio_dev"
+          DB_HOST: "127.0.0.1"
+          DB_PORT: "5432"
+          DB_NAME: portfolio_dev
+          DB_USER: portfolio_migrator
+          PYTHON_DOTENV_DISABLED: "1"
         run: |
           password=$(openssl rand -hex 32)
           echo "::add-mask::$password"
@@ -131,7 +135,7 @@ jobs:
           printf "ALTER ROLE portfolio_migrator PASSWORD '%s';\n" "$password" \
             | sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d portfolio_dev
 
-          export PGPASSWORD="$password"
+          export DB_PASSWORD="$password"
 
           python -m alembic upgrade head
           python -m alembic current

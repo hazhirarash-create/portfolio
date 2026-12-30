@@ -1,7 +1,6 @@
 import argparse
 from contextlib import closing
-
-from dotenv import load_dotenv
+from core.environment import load_project_env
 
 
 def main() -> int:
@@ -19,7 +18,7 @@ def main() -> int:
     if args.limit < 1:
         parser.error("--limit must be positive")
 
-    load_dotenv()
+    load_project_env()
 
     from core.logging_config import setup_logging
     from database import SessionLocal
